@@ -578,6 +578,63 @@ class SoundEngine {
     osc.stop(now + 0.72);
   }
 
+  public playFugaCharge(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Rising furnace draw + crackling ignition hiss
+    this.playNoiseSweep(1.05, 220, 1450, 1.1, 0.28, 'bandpass');
+    [110, 164.8, 220].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.9, now + 0.95);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.14 / (i + 1), now + 0.78);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.08);
+    });
+  }
+
+  public playFugaExplosion(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Apocalyptic sub-bass shockwave boom
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(128, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 1.35);
+    subGain.gain.setValueAtTime(0.46, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.5);
+
+    // Crushing furnace distortion blast
+    const rumble = ctx.createOscillator();
+    const rumbleGain = ctx.createGain();
+    rumble.type = 'sawtooth';
+    rumble.frequency.setValueAtTime(72, now);
+    rumble.frequency.exponentialRampToValueAtTime(26, now + 1.15);
+    rumbleGain.gain.setValueAtTime(0.28, now);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    rumble.connect(rumbleGain);
+    rumbleGain.connect(ctx.destination);
+    rumble.start(now);
+    rumble.stop(now + 1.28);
+
+    // Wide roaring fireball shockwave noise
+    this.playNoiseSweep(1.55, 2200, 140, 0.35, 0.44, 'lowpass');
+    this.playNoiseSweep(1.2, 950, 180, 0.7, 0.28, 'bandpass');
+  }
+
   public playDomainExpansion(isSukuna = false): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -651,6 +708,80 @@ class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.075);
+  }
+
+  public playWorldCutChant(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Deep ominous dimensional hum rising toward the cut
+    [48, 72, 144].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 2 ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq * 0.72, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.38, now + 0.96);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(i === 2 ? 0.08 : 0.22, now + 0.65);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.08);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.12);
+    });
+
+    // High crystalline tension ring
+    const ring = ctx.createOscillator();
+    const ringGain = ctx.createGain();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime(1120, now + 0.15);
+    ring.frequency.exponentialRampToValueAtTime(2240, now + 0.98);
+    ringGain.gain.setValueAtTime(0.001, now + 0.15);
+    ringGain.gain.linearRampToValueAtTime(0.11, now + 0.85);
+    ringGain.gain.exponentialRampToValueAtTime(0.001, now + 1.02);
+    ring.connect(ringGain);
+    ringGain.connect(ctx.destination);
+    ring.start(now + 0.15);
+    ring.stop(now + 1.06);
+
+    this.playNoiseSweep(0.95, 220, 3800, 1.8, 0.18, 'bandpass');
+  }
+
+  public playWorldCutSever(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Razor reality-splitting snap
+    const snap = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    snap.type = 'sawtooth';
+    snap.frequency.setValueAtTime(4200, now);
+    snap.frequency.exponentialRampToValueAtTime(64, now + 0.24);
+    snapGain.gain.setValueAtTime(0.32, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    snap.connect(snapGain);
+    snapGain.connect(ctx.destination);
+    snap.start(now);
+    snap.stop(now + 0.3);
+
+    // Massive existential sub-bass collapse
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(115, now + 0.02);
+    sub.frequency.exponentialRampToValueAtTime(18, now + 1.15);
+    subGain.gain.setValueAtTime(0.38, now + 0.02);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now + 0.02);
+    sub.stop(now + 1.22);
+
+    // Shattering spacetime glass hiss
+    this.playNoiseSweep(0.68, 7400, 180, 0.7, 0.34, 'bandpass');
+    this.playNoiseSweep(0.92, 480, 42, 0.5, 0.3, 'lowpass');
   }
 }
 

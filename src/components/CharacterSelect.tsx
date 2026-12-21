@@ -14,8 +14,10 @@ interface CharacterSelectProps {
   setDifficulty: (diff: CpuDifficulty) => void;
   p1Id: FighterId;
   p2Id: FighterId;
+  squadIds: FighterId[];
   onSelectP1: (id: FighterId) => void;
   onSelectP2: (id: FighterId) => void;
+  onSelectSquadSlot: (slotIndex: number, id: FighterId) => void;
   onStartFight: () => void;
   onBack: () => void;
   user: User | null;
@@ -33,8 +35,10 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
   setDifficulty,
   p1Id,
   p2Id,
+  squadIds,
   onSelectP1,
   onSelectP2,
+  onSelectSquadSlot,
   onStartFight,
   onBack,
   user,
@@ -44,12 +48,23 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
   onSignIn,
   matchHistory,
 }) => {
-  const [activeSlot, setActiveSlot] = useState<'p1' | 'p2'>('p1');
+  const [activeSlot, setActiveSlot] = useState<'p1' | 'e0' | 'e1' | 'e2'>('p1');
   const [showLockModal, setShowLockModal] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
+  const isSquadMode = mode === 'duo' || mode === 'squad';
+  const squadSize = mode === 'duo' ? 2 : 3;
   const p1 = FIGHTERS[p1Id];
-  const p2 = FIGHTERS[p2Id];
+  const p2 = FIGHTERS[isSquadMode ? squadIds[0] : p2Id];
+
+  const handleModeChange = (nextMode: GameMode) => {
+    soundEngine.playUiSelect();
+    setMode(nextMode);
+    if (nextMode === 'duo' && activeSlot === 'e2') setActiveSlot('e1');
+    if ((nextMode === 'local' || nextMode === 'cpu') && (activeSlot === 'e1' || activeSlot === 'e2')) {
+      setActiveSlot('e0');
+    }
+  };
 
   const handleCardClick = (id: FighterId) => {
     soundEngine.unlock();
@@ -67,7 +82,13 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
     soundEngine.playUiSelect();
     if (activeSlot === 'p1') {
       onSelectP1(id);
-      if (mode === 'local') setActiveSlot('p2');
+      if (mode === 'local' || isSquadMode) setActiveSlot('e0');
+    } else if (isSquadMode) {
+      const idx = activeSlot === 'e0' ? 0 : activeSlot === 'e1' ? 1 : 2;
+      onSelectSquadSlot(idx, id);
+      if (idx + 1 < squadSize) {
+        setActiveSlot((idx + 1 === 1 ? 'e1' : 'e2'));
+      }
     } else {
       onSelectP2(id);
     }
@@ -104,37 +125,30 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
         {/* Mode Segmented Control */}
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1 p-1 bg-[#11151f] border border-slate-800 rounded-md">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiSelect();
-                setMode('local');
-              }}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                mode === 'local'
-                  ? 'bg-slate-200 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              2P Local Duel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiSelect();
-                setMode('cpu');
-              }}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                mode === 'cpu'
-                  ? 'bg-slate-200 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              1P vs CPU
-            </button>
+            {(
+              [
+                { id: 'local', label: '2P Local' },
+                { id: 'cpu', label: '1P vs CPU' },
+                { id: 'duo', label: '1 vs 2' },
+                { id: 'squad', label: 'Solo vs Squad' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleModeChange(m.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  mode === m.id
+                    ? 'bg-slate-200 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
 
-          {mode === 'cpu' && (
+          {mode !== 'local' && (
             <div className="flex items-center gap-1 p-1 bg-[#11151f] border border-slate-800 rounded-md">
               {(
                 [
@@ -236,51 +250,95 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
             </span>
           </div>
 
-          {/* P2 / CPU Card */}
-          <button
-            type="button"
-            onClick={() => setActiveSlot('p2')}
-            className={`text-left flex flex-row-reverse items-center gap-5 p-4 rounded-lg border transition-all cursor-pointer bg-[#10141e]/90 ${
-              activeSlot === 'p2'
-                ? 'border-red-500 ring-1 ring-red-500/50'
-                : 'border-slate-800 hover:border-slate-600'
-            }`}
-          >
-            <div className="h-32 w-32 shrink-0 rounded-md overflow-hidden bg-slate-900 border border-slate-700/70">
-              <FighterPortrait id={p2.id} />
+          {/* P2 / CPU / Squad Card */}
+          {isSquadMode ? (
+            <div className="flex flex-col justify-between gap-2 p-3.5 rounded-lg border border-slate-800 bg-[#10141e]/90">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-mono text-red-400">
+                  {mode === 'duo' ? 'Enemy Duo (1v2)' : 'Enemy Squad (1v3)'}
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Click slot to assign
+                </span>
+              </div>
+              <div className={`grid gap-2.5 flex-1 ${squadSize === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                {Array.from({ length: squadSize }, (_, idx) => {
+                  const slotKey = (idx === 0 ? 'e0' : idx === 1 ? 'e1' : 'e2') as 'e0' | 'e1' | 'e2';
+                  const member = FIGHTERS[squadIds[idx] ?? 'yuji'];
+                  const selected = activeSlot === slotKey;
+                  return (
+                    <button
+                      key={slotKey}
+                      type="button"
+                      onClick={() => setActiveSlot(slotKey)}
+                      className={`flex flex-col items-center justify-between p-2.5 rounded-md border transition-all cursor-pointer bg-[#0a0e16] ${
+                        selected
+                          ? 'border-red-500 ring-1 ring-red-500/60'
+                          : 'border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="h-20 w-20 rounded overflow-hidden border border-slate-700/80 mb-1.5">
+                        <FighterPortrait id={member.id} />
+                      </div>
+                      <div className="w-full text-center min-w-0">
+                        <div className="text-[10px] font-mono text-red-400 font-semibold">
+                          CPU {idx + 1}
+                        </div>
+                        <div className="font-display text-sm font-bold text-white truncate">
+                          {member.name}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="min-w-0 flex-1 text-right">
-              <div className="text-xs text-red-400 font-mono mb-1">
-                {mode === 'cpu' ? 'CPU Opponent' : 'Player 2'}
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveSlot('e0')}
+              className={`text-left flex flex-row-reverse items-center gap-5 p-4 rounded-lg border transition-all cursor-pointer bg-[#10141e]/90 ${
+                activeSlot === 'e0'
+                  ? 'border-red-500 ring-1 ring-red-500/50'
+                  : 'border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              <div className="h-32 w-32 shrink-0 rounded-md overflow-hidden bg-slate-900 border border-slate-700/70">
+                <FighterPortrait id={p2.id} />
               </div>
-              <div className="font-display text-2xl font-bold text-white truncate">
-                {p2.name}
-              </div>
-              <div className="text-xs text-slate-400 mb-3">{p2.epithet}</div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                <div className="text-slate-400">
-                  Special: <span className="text-slate-100">{p2.moveSpecial}</span>
+              <div className="min-w-0 flex-1 text-right">
+                <div className="text-xs text-red-400 font-mono mb-1">
+                  {mode === 'cpu' ? 'CPU Opponent' : 'Player 2'}
                 </div>
-                <div className="text-slate-400">
-                  Heavy: <span className="text-slate-100">{p2.moveHeavy}</span>
+                <div className="font-display text-2xl font-bold text-white truncate">
+                  {p2.name}
                 </div>
-                {p2.moveAlt && (
-                  <div className="col-span-2 text-slate-400">
-                    Extra [N]: <span className="text-red-300 font-medium">{p2.moveAlt}</span>
+                <div className="text-xs text-slate-400 mb-3">{p2.epithet}</div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                  <div className="text-slate-400">
+                    Special: <span className="text-slate-100">{p2.moveSpecial}</span>
                   </div>
-                )}
-                <div className="col-span-2 text-slate-400">
-                  Counter: <span className="text-slate-100">{p2.domainCounterName}</span>
-                </div>
-                <div className="col-span-2 text-slate-400 mt-0.5">
-                  Domain:{' '}
-                  <span style={{ color: p2.primaryColor }} className="font-semibold">
-                    {p2.domainName} ({p2.domainKanji})
-                  </span>
+                  <div className="text-slate-400">
+                    Heavy: <span className="text-slate-100">{p2.moveHeavy}</span>
+                  </div>
+                  {p2.moveAlt && (
+                    <div className="col-span-2 text-slate-400">
+                      Extra [N]: <span className="text-red-300 font-medium">{p2.moveAlt}</span>
+                    </div>
+                  )}
+                  <div className="col-span-2 text-slate-400">
+                    Counter: <span className="text-slate-100">{p2.domainCounterName}</span>
+                  </div>
+                  <div className="col-span-2 text-slate-400 mt-0.5">
+                    Domain:{' '}
+                    <span style={{ color: p2.primaryColor }} className="font-semibold">
+                      {p2.domainName} ({p2.domainKanji})
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </button>
+            </button>
+          )}
         </div>
 
         {/* Roster Grid (13 Fighters) */}
@@ -289,7 +347,16 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
             const f = FIGHTERS[id];
             const isLocked = f.ownerOnly && !ownerVerified;
             const isP1 = p1Id === id;
-            const isP2 = p2Id === id;
+            const enemySlots = isSquadMode
+              ? squadIds.slice(0, squadSize).reduce<string[]>((acc, sId, i) => {
+                  if (sId === id) acc.push(`E${i + 1}`);
+                  return acc;
+                }, [])
+              : p2Id === id
+              ? [mode === 'cpu' ? 'CPU' : 'P2']
+              : [];
+            const isEnemy = enemySlots.length > 0;
+            const badgeText = [isP1 ? 'P1' : '', ...enemySlots].filter(Boolean).join(' / ');
 
             return (
               <button
@@ -299,7 +366,7 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
                 className={`group relative h-[96px] rounded-lg overflow-hidden border text-left transition-all cursor-pointer bg-[#0e121a] ${
                   isP1
                     ? 'border-sky-400 ring-2 ring-sky-400/40'
-                    : isP2
+                    : isEnemy
                     ? 'border-red-500 ring-2 ring-red-500/40'
                     : f.ownerOnly
                     ? 'border-red-900/70 hover:border-red-600'
@@ -317,7 +384,7 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
                 {/* Selection label */}
                 <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between text-xs font-mono">
                   <span className="font-bold text-white drop-shadow">
-                    {isP1 && isP2 ? 'P1 / P2' : isP1 ? 'P1' : isP2 ? (mode === 'cpu' ? 'CPU' : 'P2') : ''}
+                    {badgeText}
                   </span>
                   {f.ownerOnly && (
                     <span className="flex items-center gap-1 text-red-400 font-semibold">
@@ -366,7 +433,13 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
           <div className="text-xs text-slate-400 font-mono">
             Picking for:{' '}
             <span className={activeSlot === 'p1' ? 'text-sky-400 font-semibold' : 'text-red-400 font-semibold'}>
-              {activeSlot === 'p1' ? 'Player 1' : mode === 'cpu' ? 'CPU Opponent' : 'Player 2'}
+              {activeSlot === 'p1'
+                ? 'Player 1'
+                : isSquadMode
+                ? `Enemy Slot ${activeSlot === 'e0' ? '1' : activeSlot === 'e1' ? '2' : '3'}`
+                : mode === 'cpu'
+                ? 'CPU Opponent'
+                : 'Player 2'}
             </span>
             <span className="mx-2 text-slate-700">·</span>
             <span>Best of 3 Rounds</span>

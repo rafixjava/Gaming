@@ -4,11 +4,13 @@ import type {
   DomainState,
   FighterEntity,
   FloatingCallout,
+  FugaApocalypseState,
   MahoragaState,
   Particle,
   Projectile,
   SlashEffect,
   StealBeamEffect,
+  WorldCutState,
 } from './types';
 
 export interface RenderContextState {
@@ -26,6 +28,7 @@ export interface RenderContextState {
   voidKoFlashTimer: number;
   p1: FighterEntity;
   p2: FighterEntity;
+  extraEnemies: FighterEntity[];
   projectiles: Projectile[];
   slashes: SlashEffect[];
   stealBeams: StealBeamEffect[];
@@ -33,6 +36,9 @@ export interface RenderContextState {
   callouts: FloatingCallout[];
   domain: DomainState | null;
   domainCollapse: DomainCollapseState | null;
+  worldCut: WorldCutState | null;
+  fugaApocalypse: FugaApocalypseState | null;
+  arenaInfernoTimer: number;
 }
 
 export class ArenaRenderer {
@@ -98,23 +104,38 @@ export class ArenaRenderer {
     // 2. Domain floor aura / reflections
     this.drawGroundAtmosphere(ctx, state);
 
-    // 3. Summoned Mahoraga Shikigami (behind/beside Megumi)
+    // 2.5. Entire fighting arena engulfed in roaring flames after Sukuna's Divine Flame!
+    if (state.arenaInfernoTimer > 0) {
+      this.drawArenaInferno(ctx, state);
+    }
+
+    // 3. Summoned Mahoraga Shikigami (for P1 and all squad enemies)
     if (state.p1.mahoraga?.active) {
       this.drawMahoraga(ctx, state.p1.mahoraga, state.groundY, state.time);
     }
     if (state.p2.mahoraga?.active) {
       this.drawMahoraga(ctx, state.p2.mahoraga, state.groundY, state.time);
     }
+    for (const extra of state.extraEnemies) {
+      if (extra.mahoraga?.active) {
+        this.drawMahoraga(ctx, extra.mahoraga, state.groundY, state.time);
+      }
+    }
 
-    // 4. Fighters
-    const p1Attacking = ['light1', 'light2', 'light3', 'heavy', 'special', 'domain'].includes(state.p1.state);
-    const p2Attacking = ['light1', 'light2', 'light3', 'heavy', 'special', 'domain'].includes(state.p2.state);
-    if (p1Attacking && !p2Attacking) {
-      this.drawFighter(ctx, state.p2, state.groundY, state.time);
-      this.drawFighter(ctx, state.p1, state.groundY, state.time);
-    } else {
-      this.drawFighter(ctx, state.p1, state.groundY, state.time);
-      this.drawFighter(ctx, state.p2, state.groundY, state.time);
+    // 4. Fighters (KO'd squad members rendered first in the back, active attackers on top)
+    const allFighters: FighterEntity[] = [state.p1, state.p2, ...state.extraEnemies];
+    const attackingStates = new Set(['light1', 'light2', 'light3', 'heavy', 'special', 'domain', 'world_cut']);
+    allFighters.sort((a, b) => {
+      const aDead = a.hp <= 0 ? 0 : 1;
+      const bDead = b.hp <= 0 ? 0 : 1;
+      if (aDead !== bDead) return aDead - bDead;
+      const aAtk = attackingStates.has(a.state) ? 1 : 0;
+      const bAtk = attackingStates.has(b.state) ? 1 : 0;
+      if (aAtk !== bAtk) return aAtk - bAtk;
+      return a.side === 'p1' ? 1 : b.side === 'p1' ? -1 : 0;
+    });
+    for (const f of allFighters) {
+      this.drawFighter(ctx, f, state.groundY, state.time);
     }
 
     // 5. Projectiles & Cursed Techniques
@@ -173,6 +194,30 @@ export class ArenaRenderer {
       this.drawDomainCutin(ctx, state.stageWidth, state.stageHeight, state.domain);
     }
 
+    // 11.5. Sukuna's 5D World Cutting Slash — reality-tearing overlay!
+    if (state.worldCut) {
+      this.drawWorldCutOverlay(ctx, state.stageWidth, state.stageHeight, state.worldCut, state.time, state);
+    }
+
+    // 11.6. Sukuna's End-of-the-World Divine Flame: Fuga thermobaric detonation!
+    if (state.fugaApocalypse) {
+      this.drawFugaApocalypseOverlay(ctx, state.stageWidth, state.stageHeight, state.fugaApocalypse, state.time, state.groundY);
+    }
+
+    // 12. Subtle Shadow Fight cinematic framing vignette (focuses contrast on silhouetted combatants)
+    const vig = ctx.createRadialGradient(
+      state.stageWidth * 0.5,
+      state.stageHeight * 0.5,
+      state.stageWidth * 0.34,
+      state.stageWidth * 0.5,
+      state.stageHeight * 0.5,
+      state.stageWidth * 0.72,
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(2, 4, 9, 0.52)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, state.stageWidth, state.stageHeight);
+
     ctx.restore();
   }
 
@@ -192,29 +237,50 @@ export class ArenaRenderer {
       ctx.fillRect(-140, -80, w + 280, h + 160);
     }
 
-    ctx.fillStyle = 'rgba(6, 9, 15, 0.34)';
+    ctx.fillStyle = 'rgba(6, 9, 15, 0.46)';
     ctx.fillRect(-160, -80, w + 320, h + 160);
+
+    // Shadow Fight-style volumetric mist backlight behind the combatants so silhouettes cut sharply!
+    if (!state.domain) {
+      const midX = (state.p1.x + state.p2.x) * 0.5;
+      const rimGlow = ctx.createRadialGradient(midX, state.groundY - 170, 30, midX, state.groundY - 140, 560);
+      rimGlow.addColorStop(0, 'rgba(226, 232, 240, 0.24)');
+      rimGlow.addColorStop(0.45, 'rgba(148, 163, 184, 0.11)');
+      rimGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = rimGlow;
+      ctx.fillRect(-180, -80, w + 360, state.groundY + 110);
+
+      // Low horizon ground fog band
+      const fogGrad = ctx.createLinearGradient(0, state.groundY - 175, 0, state.groundY);
+      fogGrad.addColorStop(0, 'rgba(148, 163, 184, 0)');
+      fogGrad.addColorStop(0.72, 'rgba(203, 213, 225, 0.11)');
+      fogGrad.addColorStop(1, 'rgba(241, 245, 249, 0.20)');
+      ctx.fillStyle = fogGrad;
+      ctx.fillRect(-180, state.groundY - 175, w + 360, 175);
+    }
 
     if (state.domain) {
       this.drawDomainEnvironment(ctx, state, w, h);
     }
 
     const floorGrad = ctx.createLinearGradient(0, state.groundY, 0, h + 100);
-    floorGrad.addColorStop(0, 'rgba(18, 24, 34, 0.55)');
-    floorGrad.addColorStop(0.15, 'rgba(8, 11, 16, 0.86)');
-    floorGrad.addColorStop(1, 'rgba(4, 5, 8, 0.96)');
+    floorGrad.addColorStop(0, 'rgba(14, 19, 28, 0.74)');
+    floorGrad.addColorStop(0.18, 'rgba(6, 9, 14, 0.92)');
+    floorGrad.addColorStop(1, 'rgba(2, 3, 6, 0.99)');
     ctx.fillStyle = floorGrad;
     ctx.fillRect(-180, state.groundY, w + 360, h + 180 - state.groundY);
 
     ctx.strokeStyle =
       state.domain?.fighterId === 'sukuna'
-        ? 'rgba(239, 68, 68, 0.48)'
+        ? 'rgba(239, 68, 68, 0.62)'
         : state.domain?.fighterId === 'gojo'
-        ? 'rgba(125, 211, 252, 0.6)'
+        ? 'rgba(125, 211, 252, 0.75)'
+        : state.domain?.fighterId === 'dabura'
+        ? 'rgba(253, 224, 71, 0.72)'
         : state.domain?.fighterId === 'megumi'
-        ? 'rgba(52, 211, 153, 0.45)'
-        : 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = 2;
+        ? 'rgba(52, 211, 153, 0.56)'
+        : 'rgba(226, 232, 240, 0.34)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(-180, state.groundY);
     ctx.lineTo(w + 180, state.groundY);
@@ -470,24 +536,51 @@ export class ArenaRenderer {
   }
 
   private drawGroundAtmosphere(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
-    for (const f of [state.p1, state.p2]) {
+    const midX = (state.p1.x + state.p2.x) * 0.5;
+    for (const f of [state.p1, state.p2, ...state.extraEnemies]) {
       const distFromGround = Math.max(0, state.groundY - f.y);
-      const shadowScale = Math.max(0.35, 1 - distFromGround / 420);
+      const shadowScale = Math.max(0.32, 1 - distFromGround / 420);
+      const castDir = f.x >= midX ? 1 : -1;
       ctx.save();
-      ctx.translate(f.x, state.groundY + 4);
+      ctx.translate(f.x, state.groundY + 3);
+
+      // Subtle glossy wet-temple silhouette reflection below each warrior (Shadow Fight vibe!)
+      if (distFromGround < 130) {
+        ctx.save();
+        ctx.globalAlpha = 0.16 * (1 - distFromGround / 130);
+        ctx.translate(0, distFromGround * 0.18 + 8);
+        ctx.scale(f.facing, -0.44);
+        const reflGrad = ctx.createLinearGradient(0, -145, 0, 0);
+        reflGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        reflGrad.addColorStop(0.6, f.spec.primaryColor);
+        reflGrad.addColorStop(1, '#020408');
+        ctx.fillStyle = reflGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, -68, 22, 68, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       ctx.scale(shadowScale, shadowScale);
 
-      const refGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 68);
+      const refGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 74);
       refGrad.addColorStop(0, f.spec.glowColor);
       refGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = refGrad;
       ctx.beginPath();
-      ctx.ellipse(0, 2, 68, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 2, 74, 14, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      // Long directional cast shadow away from center backlight
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 42, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(castDir * 24, 4, 62, 8.5, castDir * 0.04, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tight grounded contact shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.82)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 38, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -533,15 +626,22 @@ export class ArenaRenderer {
     ctx.closePath();
     ctx.fill();
 
+    // Crisp Shadow Fight ink silhouette contour so limbs pop razor-sharply against mist & effects
+    ctx.save();
+    ctx.strokeStyle = 'rgba(2, 4, 9, 0.72)';
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    ctx.restore();
+
     if (rimColor) {
       ctx.save();
       ctx.strokeStyle = rimColor;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.78;
+      ctx.lineWidth = 1.9;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(x1 + nx * (r1 * 0.85), y1 + ny * (r1 * 0.85));
-      ctx.lineTo(x2 + nx * (r2 * 0.85), y2 + ny * (r2 * 0.85));
+      ctx.moveTo(x1 + nx * (r1 * 0.88), y1 + ny * (r1 * 0.88));
+      ctx.lineTo(x2 + nx * (r2 * 0.88), y2 + ny * (r2 * 0.88));
       ctx.stroke();
       ctx.restore();
     }
@@ -579,8 +679,32 @@ export class ArenaRenderer {
     alpha: number,
   ): void {
     if (alpha <= 0.02) return;
-    const steps = 16;
+    const steps = 18;
     ctx.save();
+
+    // Wide outer cursed-energy glow ribbon
+    ctx.globalAlpha = alpha * 0.42;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const a = startAng + (endAng - startAng) * u;
+      const w = Math.pow(Math.sin(u * Math.PI), 0.75) * thickness * 1.38;
+      const px = cx + Math.cos(a) * (radius + w * 0.62);
+      const py = cy + Math.sin(a) * (radius + w * 0.62);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const u = i / steps;
+      const a = startAng + (endAng - startAng) * u;
+      const w = Math.pow(Math.sin(u * Math.PI), 0.75) * thickness * 1.38;
+      ctx.lineTo(cx + Math.cos(a) * (radius - w * 0.78), cy + Math.sin(a) * (radius - w * 0.78));
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp colored slash crescent
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -597,33 +721,46 @@ export class ArenaRenderer {
       const u = i / steps;
       const a = startAng + (endAng - startAng) * u;
       const w = Math.sin(u * Math.PI) * thickness;
-      const px = cx + Math.cos(a) * (radius - w * 0.72);
-      const py = cy + Math.sin(a) * (radius - w * 0.72);
-      ctx.lineTo(px, py);
+      ctx.lineTo(cx + Math.cos(a) * (radius - w * 0.72), cy + Math.sin(a) * (radius - w * 0.72));
     }
     ctx.closePath();
     ctx.fill();
 
-    // Inner white-hot edge
-    ctx.globalAlpha = Math.min(1, alpha * 1.15);
+    // Razor ink-black speed line slicing inside the smear (MAPPA / Shadow Fight signature!)
+    ctx.globalAlpha = alpha * 0.78;
+    ctx.strokeStyle = '#05070c';
+    ctx.lineWidth = Math.max(1.5, thickness * 0.14);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 2; i <= steps - 1; i++) {
+      const u = i / steps;
+      const a = startAng + (endAng - startAng) * u;
+      const r = radius - thickness * 0.24 * Math.sin(u * Math.PI);
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 2) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Blinding white-hot leading blade edge
+    ctx.globalAlpha = Math.min(1, alpha * 1.18);
     ctx.fillStyle = coreColor;
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const a = startAng + (endAng - startAng) * u;
-      const w = Math.sin(u * Math.PI) * thickness * 0.38;
-      const px = cx + Math.cos(a) * (radius + w * 0.35);
-      const py = cy + Math.sin(a) * (radius + w * 0.35);
+      const w = Math.sin(u * Math.PI) * thickness * 0.36;
+      const px = cx + Math.cos(a) * (radius + w * 0.58);
+      const py = cy + Math.sin(a) * (radius + w * 0.58);
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
     for (let i = steps; i >= 0; i--) {
       const u = i / steps;
       const a = startAng + (endAng - startAng) * u;
-      const w = Math.sin(u * Math.PI) * thickness * 0.38;
-      const px = cx + Math.cos(a) * (radius - w * 0.45);
-      const py = cy + Math.sin(a) * (radius - w * 0.45);
-      ctx.lineTo(px, py);
+      const w = Math.sin(u * Math.PI) * thickness * 0.36;
+      ctx.lineTo(cx + Math.cos(a) * (radius - w * 0.18), cy + Math.sin(a) * (radius - w * 0.18));
     }
     ctx.closePath();
     ctx.fill();
@@ -1120,12 +1257,12 @@ export class ArenaRenderer {
       this.drawDomainCounterAura(ctx, f, groundY - f.y, time);
     }
 
-    // Subtle fighter height/proportion differences for realism
+    // Subtle fighter height/proportion differences for realism (True Form Heian Sukuna towers over all!)
     const heightScale =
-      f.id === 'dabura'
+      f.id === 'sukuna'
+        ? 1.24
+        : f.id === 'dabura'
         ? 1.11
-        : f.id === 'sukuna'
-        ? 1.05
         : f.id === 'gojo'
         ? 1.04
         : f.id === 'toji'
@@ -1304,18 +1441,122 @@ export class ArenaRenderer {
 
     if (f.state === 'idle') {
       if (f.id === 'gojo') {
-        // Cool relaxed guard with lead hand raised slightly
-        fElbow = { x: 18, y: -96 + bob };
-        fHand = { x: 26, y: -116 + bob };
-        bElbow = { x: -14, y: -96 + bob };
-        bHand = { x: -8, y: -74 + bob };
+        // Iconic Gojo relaxed shifted-weight guard: back hand casual near pocket, lead palm loose
+        torsoLean = -0.04;
+        headTilt = 0.05;
+        fKnee = { x: 22, y: -42 + bob * 0.4 };
+        fFoot = { x: 28, y: -3 };
+        bKnee = { x: -12, y: -40 + bob * 0.4 };
+        bFoot = { x: -20, y: -3 };
+        fElbow = { x: 20, y: -96 + bob };
+        fHand = { x: 30, y: -120 + bob };
+        bElbow = { x: -16, y: -94 + bob };
+        bHand = { x: -6, y: -74 + bob };
       } else if (f.id === 'sukuna') {
-        // Dominant kingly stance, chin tilted up, arms coiled low
-        headTilt = -0.08;
-        fElbow = { x: 22, y: -96 + bob };
+        // Predatory King of Curses stance: chin tilted up, chest proud, claws coiled wide
+        torsoLean = -0.07;
+        headTilt = -0.1;
+        fKnee = { x: 24, y: -40 + bob * 0.4 };
+        fFoot = { x: 32, y: -3 };
+        bKnee = { x: -20, y: -40 + bob * 0.4 };
+        bFoot = { x: -30, y: -3 };
+        fElbow = { x: 24, y: -98 + bob };
+        fHand = { x: 38, y: -116 + bob };
+        bElbow = { x: -26, y: -96 + bob };
+        bHand = { x: -38, y: -108 + bob };
+      } else if (f.id === 'dabura') {
+        // Towering Deskunte warlord floating poise — weightless hover ready to blink at light speed!
+        const hover = Math.sin(f.animTime * 3.8) * 5;
+        hipY = -84 + hover;
+        torsoLean = 0.1;
+        fKnee = { x: 20, y: -44 + hover * 0.5 };
+        fFoot = { x: 16, y: -8 + hover * 0.3 };
+        bKnee = { x: -18, y: -48 + hover * 0.5 };
+        bFoot = { x: -28, y: -14 + hover * 0.3 };
+        fElbow = { x: 26, y: -106 + hover };
+        fHand = { x: 40, y: -118 + hover };
+        bElbow = { x: -24, y: -102 + hover };
+        bHand = { x: -40, y: -94 + hover };
+      } else if (f.id === 'yuji') {
+        // Classic Itadori tight low boxing rhythm bounce
+        const bounce = Math.abs(Math.sin(f.animTime * 7.5)) * 4;
+        hipY = -72 - bounce;
+        torsoLean = 0.16;
+        fKnee = { x: 26, y: -38 };
+        fFoot = { x: 32, y: -3 };
+        bKnee = { x: -18, y: -38 };
+        bFoot = { x: -26, y: -3 };
+        fElbow = { x: 22, y: -96 - bounce };
+        fHand = { x: 30, y: -128 - bounce };
+        bElbow = { x: 6, y: -94 - bounce };
+        bHand = { x: 18, y: -124 - bounce };
+      } else if (f.id === 'toji') {
+        // Predatory low assassin crouch with Inverted Spear ready
+        hipY = -68 + bob * 0.6;
+        torsoLean = 0.24;
+        fKnee = { x: 30, y: -36 };
+        fFoot = { x: 38, y: -3 };
+        bKnee = { x: -22, y: -36 };
+        bFoot = { x: -34, y: -3 };
+        fElbow = { x: 18, y: -90 + bob };
+        fHand = { x: 30, y: -84 + bob };
+        bElbow = { x: -20, y: -92 + bob };
+        bHand = { x: -34, y: -76 + bob };
+        drawWeapon = true;
+        weaponAngle = 2.4;
+      } else if (f.id === 'megumi') {
+        // Grounded Ten Shadows stance with subtle hand sign poise
+        hipY = -74 + bob;
+        torsoLean = 0.12;
+        fElbow = { x: 22, y: -102 + bob };
+        fHand = { x: 26, y: -120 + bob };
+        bElbow = { x: -6, y: -102 + bob };
+        bHand = { x: 18, y: -118 + bob };
+      } else if (f.id === 'yuta') {
+        // Calm iaijutsu kendo guard
+        hipY = -76 + bob;
+        torsoLean = 0.08;
+        fElbow = { x: 22, y: -102 + bob };
+        fHand = { x: 36, y: -110 + bob };
+        bElbow = { x: -12, y: -100 + bob };
+        bHand = { x: 12, y: -104 + bob };
+        drawWeapon = true;
+        weaponAngle = -0.25;
+      } else if (f.id === 'kashimo') {
+        // Aggressive lightning brawler crouch holding his Nyoi staff
+        hipY = -73 + bob;
+        torsoLean = 0.18;
+        fElbow = { x: 24, y: -98 + bob };
+        fHand = { x: 36, y: -112 + bob };
+        bElbow = { x: -16, y: -100 + bob };
+        bHand = { x: -2, y: -112 + bob };
+        drawWeapon = true;
+        weaponAngle = -0.9;
+      } else if (f.id === 'kenjaku') {
+        // Graceful flowing Wushu/Geto martial arts guard
+        torsoLean = 0.02;
+        fElbow = { x: 26, y: -104 + bob };
+        fHand = { x: 42, y: -116 + bob };
+        bElbow = { x: -18, y: -100 + bob };
+        bHand = { x: -30, y: -120 + bob };
+      } else if (f.id === 'hakari') {
+        // Loose rhythmic jackpot street-fighter groove!
+        const groove = Math.sin(f.animTime * 8.5) * 4;
+        hipY = -76 + Math.abs(groove);
+        torsoLean = 0.04 + Math.sin(f.animTime * 4.25) * 0.05;
+        fElbow = { x: 24, y: -102 + groove };
+        fHand = { x: 32, y: -122 + groove };
+        bElbow = { x: -14, y: -100 - groove };
+        bHand = { x: 12, y: -118 - groove };
+      } else if (f.id === 'nanami') {
+        // Composed poised Ratio stance with blunt cleaver vertical
+        torsoLean = 0.04;
+        fElbow = { x: 22, y: -98 + bob };
         fHand = { x: 32, y: -112 + bob };
-        bElbow = { x: -20, y: -96 + bob };
-        bHand = { x: -6, y: -108 + bob };
+        bElbow = { x: -14, y: -94 + bob };
+        bHand = { x: -12, y: -76 + bob };
+        drawWeapon = true;
+        weaponAngle = -1.15;
       } else {
         const swayB = Math.sin(f.animTime * 4.5) * 3;
         fHand.y += swayB;
@@ -1521,6 +1762,22 @@ export class ArenaRenderer {
         if (p >= 0.14 && p <= 0.8) {
           smear = { cx: 16, cy: -86, r: 86, a1: -0.45, a2: 0.45, t: 24, col: rim, alpha: 0.92 };
         }
+      } else if (f.id === 'yuji') {
+        // Yuji's iconic anime Manji Kick — leaning back onto his hand while whipping his crimson heel straight up!
+        hipX = 8 * ext;
+        hipY = -66;
+        torsoLean = -0.78 * ext;
+        bKnee = { x: -10, y: -36 };
+        bFoot = { x: -18, y: -3 };
+        fKnee = { x: 18 + ext * 26, y: -84 - ext * 32 };
+        fFoot = { x: 22 + ext * 54, y: -84 - ext * 70 };
+        bElbow = { x: -26, y: -46 };
+        bHand = { x: -42, y: -6 };
+        fElbow = { x: 16, y: -96 };
+        fHand = { x: 30, y: -86 };
+        if (p >= 0.12 && p <= 0.84) {
+          smear = { cx: 14, cy: -90, r: 96, a1: -1.42, a2: 0.18, t: 26, col: '#ef4444', alpha: 0.95 };
+        }
       } else {
         // High spinning roundhouse kick (Shadow Fight signature finisher!)
         hipX = 4 * ext;
@@ -1534,7 +1791,7 @@ export class ArenaRenderer {
         fHand = { x: 22, y: -82 };
         bElbow = { x: -26, y: -116 };
         bHand = { x: -46, y: -102 };
-        drawWeapon = v === 'step';
+        drawWeapon = v === 'step' || f.id === 'kashimo';
         weaponAngle = -0.3;
         if (p >= 0.14 && p <= 0.82) {
           smear = { cx: 10, cy: -86, r: 88, a1: -1.15, a2: 0.25, t: 24, col: rim, alpha: 0.92 };
@@ -1565,23 +1822,65 @@ export class ArenaRenderer {
       fFoot = { x: 38, y: -3 };
       bKnee = { x: -20, y: -42 };
       bFoot = { x: -34, y: -3 };
-      fElbow = { x: coil ? -10 : 32, y: -114 };
-      fHand = { x: coil ? -4 : 68, y: -120 };
-      bElbow = { x: coil ? 18 : -16, y: -112 };
-      bHand = { x: coil ? 34 : 18, y: -116 };
+      if (f.id === 'gojo') {
+        // Iconic Hollow Purple convergence pose (two fingers raised straight forward!)
+        fElbow = { x: coil ? 4 : 36, y: -122 };
+        fHand = { x: coil ? 18 : 74, y: -126 };
+        bElbow = { x: coil ? -14 : 26, y: -120 };
+        bHand = { x: coil ? -2 : 66, y: -124 };
+      } else {
+        fElbow = { x: coil ? -10 : 32, y: -114 };
+        fHand = { x: coil ? -4 : 68, y: -120 };
+        bElbow = { x: coil ? 18 : -16, y: -112 };
+        bHand = { x: coil ? 34 : 18, y: -116 };
+      }
       drawWeapon = true;
       weaponAngle = -0.15;
     } else if (f.state === 'domain') {
       hipY = -80;
-      torsoLean = -0.04;
+      torsoLean = f.id === 'sukuna' ? -0.06 : -0.02;
       fKnee = { x: 18, y: -42 };
       fFoot = { x: 22, y: -3 };
       bKnee = { x: -16, y: -42 };
       bFoot = { x: -22, y: -3 };
-      fElbow = { x: 20, y: -108 };
-      fHand = { x: 16, y: -136 };
-      bElbow = { x: -12, y: -108 };
-      bHand = { x: 8, y: -134 };
+      if (f.id === 'gojo') {
+        // Iconic Unlimited Void single-hand crossed finger sign raised near chin!
+        fElbow = { x: 22, y: -114 };
+        fHand = { x: 26, y: -146 };
+        bElbow = { x: -18, y: -96 };
+        bHand = { x: -12, y: -74 };
+      } else if (f.id === 'sukuna') {
+        // Enma-ten Malevolent Shrine crossed-hand mudra at chest!
+        fElbow = { x: 24, y: -108 };
+        fHand = { x: 14, y: -124 };
+        bElbow = { x: -22, y: -108 };
+        bHand = { x: 12, y: -126 };
+      } else if (f.id === 'megumi') {
+        // Chimera Shadow Garden interlocked hand sign!
+        fElbow = { x: 20, y: -104 };
+        fHand = { x: 20, y: -118 };
+        bElbow = { x: -6, y: -104 };
+        bHand = { x: 18, y: -120 };
+      } else {
+        fElbow = { x: 20, y: -108 };
+        fHand = { x: 16, y: -136 };
+        bElbow = { x: -12, y: -108 };
+        bHand = { x: 8, y: -134 };
+      }
+    } else if (f.state === 'world_cut') {
+      // True Form Heian Sukuna: upper arms cast the Enma-ten chant, lower arms lock aim forward to cleave the world!
+      const wcSevered = p >= 0.48;
+      hipY = -82;
+      torsoLean = wcSevered ? 0.3 : -0.1;
+      headTilt = wcSevered ? 0.08 : -0.14;
+      fKnee = { x: 24, y: -42 };
+      fFoot = { x: 34, y: -3 };
+      bKnee = { x: -20, y: -42 };
+      bFoot = { x: -32, y: -3 };
+      fElbow = wcSevered ? { x: 38, y: -116 } : { x: 26, y: -112 };
+      fHand = wcSevered ? { x: 84, y: -128 } : { x: 18, y: -134 };
+      bElbow = wcSevered ? { x: -26, y: -114 } : { x: -24, y: -112 };
+      bHand = wcSevered ? { x: -42, y: -104 } : { x: 14, y: -134 };
     } else if (f.state === 'hurt') {
       hipY = -74;
       torsoLean = -0.34;
@@ -1610,33 +1909,49 @@ export class ArenaRenderer {
       bHand = { x: -6, y: -84 };
     }
 
-    // Dynamic cloth tails behind fighter
+    // Dynamic velocity-reactive cloth tails & anime haori physics behind fighter!
+    const velLag = Math.max(-44, Math.min(44, -(f.vx * f.facing) * 0.068));
     const sway = Math.sin(f.animTime * 8) * 7;
+    const flowX = velLag + sway * 0.55;
     if (f.id === 'yuji') {
       ctx.fillStyle = isFlash ? '#fff' : '#b91c1c';
       ctx.beginPath();
       ctx.moveTo(hipX - 10, hipY - 46);
-      ctx.quadraticCurveTo(hipX - 34, hipY - 32 + sway * 0.5, hipX - 46, hipY - 12 + sway);
-      ctx.lineTo(hipX - 24, hipY - 14 + sway * 0.6);
+      ctx.quadraticCurveTo(hipX - 34 + flowX * 0.6, hipY - 32 + sway * 0.4, hipX - 48 + flowX, hipY - 12 + sway);
+      ctx.lineTo(hipX - 24 + flowX * 0.5, hipY - 14 + sway * 0.5);
       ctx.closePath();
       ctx.fill();
     } else if (f.id === 'sukuna') {
-      const coatGrad = ctx.createLinearGradient(hipX - 54, hipY, hipX, hipY + 56);
+      const coatGrad = ctx.createLinearGradient(hipX - 60 + flowX, hipY, hipX, hipY + 60);
       coatGrad.addColorStop(0, isFlash ? '#fff' : '#7f1d1d');
-      coatGrad.addColorStop(1, isFlash ? '#fff' : '#2a0808');
+      coatGrad.addColorStop(1, isFlash ? '#fff' : '#1a0404');
       ctx.fillStyle = coatGrad;
       ctx.beginPath();
       ctx.moveTo(hipX - 12, hipY - 14);
-      ctx.quadraticCurveTo(hipX - 44, hipY + 14 + sway * 0.5, hipX - 58, hipY + 60 + sway);
-      ctx.lineTo(hipX - 14, hipY + 52 + sway * 0.4);
+      ctx.quadraticCurveTo(hipX - 44 + flowX * 0.55, hipY + 14 + sway * 0.5, hipX - 62 + flowX, hipY + 62 + sway);
+      ctx.lineTo(hipX - 14 + flowX * 0.35, hipY + 52 + sway * 0.4);
       ctx.closePath();
       ctx.fill();
-    } else if (f.id === 'gojo') {
-      ctx.fillStyle = isFlash ? '#fff' : '#090f1d';
+    } else if (f.id === 'dabura') {
+      // Sweeping dark-gold Deskunte warlord cape billowing with light-speed momentum!
+      const mantleGrad = ctx.createLinearGradient(hipX - 68 + flowX * 1.15, hipY - 46, hipX, hipY + 64);
+      mantleGrad.addColorStop(0, isFlash ? '#fff' : '#18141f');
+      mantleGrad.addColorStop(0.7, isFlash ? '#fff' : '#09080c');
+      mantleGrad.addColorStop(1, isFlash ? '#fff' : '#b45309');
+      ctx.fillStyle = mantleGrad;
+      ctx.beginPath();
+      ctx.moveTo(hipX - 14, hipY - 46);
+      ctx.quadraticCurveTo(hipX - 54 + flowX * 0.7, hipY + 6 + sway * 0.4, hipX - 78 + flowX * 1.25, hipY + 58 + sway);
+      ctx.lineTo(hipX - 24 + flowX * 0.55, hipY + 52 + sway * 0.5);
+      ctx.lineTo(hipX - 8, hipY - 6);
+      ctx.closePath();
+      ctx.fill();
+    } else if (f.id === 'gojo' || f.id === 'kenjaku') {
+      ctx.fillStyle = isFlash ? '#fff' : f.id === 'kenjaku' ? '#0f0c20' : '#090f1d';
       ctx.beginPath();
       ctx.moveTo(hipX - 12, hipY - 12);
-      ctx.quadraticCurveTo(hipX - 32, hipY + 14 + sway * 0.4, hipX - 40, hipY + 46 + sway * 0.7);
-      ctx.lineTo(hipX + 8, hipY + 40);
+      ctx.quadraticCurveTo(hipX - 32 + flowX * 0.55, hipY + 14 + sway * 0.4, hipX - 44 + flowX, hipY + 48 + sway * 0.7);
+      ctx.lineTo(hipX + 8 + flowX * 0.3, hipY + 40);
       ctx.lineTo(hipX + 12, hipY - 8);
       ctx.closePath();
       ctx.fill();
@@ -1663,13 +1978,48 @@ export class ArenaRenderer {
       ctx.fillRect(fFoot.x - 4, fFoot.y + 2, 18, 2.5);
     }
 
-    // Back arm
+    // True Form Heian Sukuna — Lower back arm (3rd arm!)
+    if (f.id === 'sukuna') {
+      const lowSw = Math.sin(f.animTime * 4.5) * 4;
+      const bLowElbow =
+        f.state === 'world_cut'
+          ? { x: -28, y: hipY - 12 }
+          : f.state === 'domain'
+          ? { x: -26, y: hipY - 10 }
+          : f.state === 'light1' || f.state === 'light2' || f.state === 'heavy'
+          ? { x: -24, y: hipY - 18 }
+          : { x: -28, y: hipY - 14 + lowSw * 0.5 };
+      const bLowHand =
+        f.state === 'world_cut'
+          ? { x: 14, y: hipY - 26 }
+          : f.state === 'domain'
+          ? { x: 8, y: hipY - 24 }
+          : f.state === 'light1' || f.state === 'light2' || f.state === 'heavy'
+          ? { x: 22, y: hipY - 24 }
+          : { x: -42, y: hipY + 4 + lowSw };
+      this.drawLimbSegment(ctx, hipX - 14, hipY - 28, bLowElbow.x, bLowElbow.y, 7.8, 6.4, skinShade, '#05080f');
+      this.drawLimbSegment(ctx, bLowElbow.x, bLowElbow.y, bLowHand.x, bLowHand.y, 6.6, 5.2, skinShade, '#05080f');
+      if (!isFlash) {
+        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(bLowElbow.x - 3, bLowElbow.y - 2);
+        ctx.lineTo(bLowElbow.x + 3, bLowElbow.y + 3);
+        ctx.stroke();
+      }
+      ctx.fillStyle = skinShade;
+      ctx.beginPath();
+      ctx.arc(bLowHand.x, bLowHand.y, 5.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Back arm (upper)
     const bArmBase = f.id === 'sukuna' ? skinShade : f.id === 'toji' ? '#111827' : outfitShade;
-    this.drawLimbSegment(ctx, hipX - 10, hipY - 46, bElbow.x, bElbow.y, 8, 6.5, bArmBase, '#05080f');
-    this.drawLimbSegment(ctx, bElbow.x, bElbow.y, bHand.x, bHand.y, 6.5, 5.2, f.id === 'sukuna' ? skinShade : bArmBase, '#05080f');
+    this.drawLimbSegment(ctx, hipX - 10, hipY - 46, bElbow.x, bElbow.y, f.id === 'sukuna' ? 9.2 : 8, 6.5, bArmBase, '#05080f');
+    this.drawLimbSegment(ctx, bElbow.x, bElbow.y, bHand.x, bHand.y, f.id === 'sukuna' ? 7.4 : 6.5, 5.2, f.id === 'sukuna' ? skinShade : bArmBase, '#05080f');
     if (f.id === 'sukuna' && !isFlash) {
       ctx.strokeStyle = '#09090b';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(bElbow.x - 3, bElbow.y - 2);
       ctx.lineTo(bElbow.x + 3, bElbow.y + 2);
@@ -1677,7 +2027,7 @@ export class ArenaRenderer {
     }
     ctx.fillStyle = skinShade;
     ctx.beginPath();
-    ctx.arc(bHand.x, bHand.y, 5.8, 0, Math.PI * 2);
+    ctx.arc(bHand.x, bHand.y, f.id === 'sukuna' ? 6.6 : 5.8, 0, Math.PI * 2);
     ctx.fill();
 
     // Articulated Torso + Head pivot
@@ -1701,9 +2051,9 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
-    // Athletic tapered torso
-    const shoulderW = f.id === 'sukuna' || f.id === 'toji' ? 21 : f.id === 'nanami' ? 19.5 : 17.5;
-    const waistW = f.id === 'jogo' ? 12 : 12.5;
+    // Athletic tapered torso (True Form Sukuna has a massive broad Heian Era torso!)
+    const shoulderW = f.id === 'sukuna' ? 24.5 : f.id === 'toji' ? 21 : f.id === 'nanami' ? 19.5 : 17.5;
+    const waistW = f.id === 'sukuna' ? 14.5 : f.id === 'jogo' ? 12 : 12.5;
     const tGrad = ctx.createLinearGradient(-shoulderW, -52, shoulderW, 0);
     tGrad.addColorStop(0, outfitShade);
     tGrad.addColorStop(0.55, outfitBase);
@@ -1739,17 +2089,30 @@ export class ArenaRenderer {
       ctx.stroke();
       // Signature black King of Curses tattoo bands!
       ctx.strokeStyle = '#09090b';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.moveTo(-19, -44);
-      ctx.lineTo(-6, -34);
-      ctx.moveTo(19, -44);
-      ctx.lineTo(6, -34);
-      ctx.moveTo(-12, -22);
-      ctx.lineTo(12, -22);
-      ctx.moveTo(-10, -12);
-      ctx.lineTo(10, -12);
+      ctx.moveTo(-22, -44);
+      ctx.lineTo(-7, -34);
+      ctx.moveTo(22, -44);
+      ctx.lineTo(7, -34);
+      ctx.moveTo(-14, -24);
+      ctx.lineTo(14, -24);
       ctx.stroke();
+
+      // True Form Heian Era gaping belly mouth with fangs!
+      ctx.fillStyle = '#450a0a';
+      ctx.beginPath();
+      ctx.ellipse(2, -14, 11.5, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      for (let tx = -6; tx <= 8; tx += 3.5) {
+        ctx.fillRect(tx, -18.5, 2, 2.8);
+        ctx.fillRect(tx, -12.3, 2, 2.5);
+      }
+
       // Open dark kimono obi belt
       ctx.fillStyle = '#1c1917';
       ctx.fillRect(-waistW - 2, -6, waistW * 2 + 4, 12);
@@ -1883,23 +2246,33 @@ export class ArenaRenderer {
         ctx.fillStyle = 'rgba(125, 211, 252, 0.96)';
         ctx.fillRect(5, -19.5, 6, 2);
       } else if (f.id === 'sukuna' && !isFlash) {
+        // Heian True Form stony right-side mask ridge covering two right eyes!
+        ctx.fillStyle = '#a8a29e';
+        ctx.strokeStyle = '#44403c';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(-2, -19, 8.5, 11.5, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
         // Forehead & cheek curse tattoos
         ctx.strokeStyle = '#09090b';
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.9;
         ctx.beginPath();
         ctx.moveTo(-4, -24);
         ctx.lineTo(4, -27);
-        ctx.lineTo(10, -23);
+        ctx.lineTo(11, -23);
         ctx.moveTo(2, -14);
         ctx.lineTo(12, -14);
         ctx.moveTo(4, -10);
         ctx.lineTo(10, -7);
         ctx.stroke();
-        // Piercing 4 crimson eyes
+        // Piercing 4 crimson eyes (both visible sets glowing fiercely!)
         ctx.fillStyle = '#ef4444';
         ctx.beginPath();
-        ctx.arc(7.5, -18.5, 2.2, 0, Math.PI * 2);
-        ctx.arc(9, -13.5, 1.4, 0, Math.PI * 2);
+        ctx.arc(8, -19, 2.3, 0, Math.PI * 2);
+        ctx.arc(9.5, -13.5, 1.5, 0, Math.PI * 2);
+        ctx.arc(-1, -20.5, 1.9, 0, Math.PI * 2);
+        ctx.arc(0.5, -14.5, 1.3, 0, Math.PI * 2);
         ctx.fill();
       } else if (f.id === 'dabura' && !isFlash) {
         // Towering Deskunte warlord horns, glowing gold markings, long earlobe, and vertical slit eyes!
@@ -2047,15 +2420,55 @@ export class ArenaRenderer {
 
     ctx.restore(); // end torso
 
-    // Front arm
+    // True Form Heian Sukuna — Lower front arm (4th arm!)
+    if (f.id === 'sukuna') {
+      const lowSw = Math.cos(f.animTime * 4.5) * 4;
+      const wcSever = f.state === 'world_cut' && p >= 0.48;
+      const fLowElbow =
+        f.state === 'world_cut'
+          ? wcSever
+            ? { x: 34, y: hipY - 12 }
+            : { x: 26, y: hipY - 10 }
+          : f.state === 'domain'
+          ? { x: 28, y: hipY - 10 }
+          : f.state === 'light1' || f.state === 'light2' || f.state === 'heavy'
+          ? { x: 32, y: hipY - 16 }
+          : { x: 26, y: hipY - 14 + lowSw * 0.5 };
+      const fLowHand =
+        f.state === 'world_cut'
+          ? wcSever
+            ? { x: 76, y: hipY - 18 }
+            : { x: 14, y: hipY - 26 }
+          : f.state === 'domain'
+          ? { x: 14, y: hipY - 24 }
+          : f.state === 'light1' || f.state === 'light2' || f.state === 'heavy'
+          ? { x: 64, y: hipY - 20 }
+          : { x: 42, y: hipY - 4 + lowSw };
+      this.drawLimbSegment(ctx, hipX + 14, hipY - 28, fLowElbow.x, fLowElbow.y, 8.6, 6.8, skinBase, outfitShade, rim);
+      this.drawLimbSegment(ctx, fLowElbow.x, fLowElbow.y, fLowHand.x, fLowHand.y, 7.2, 5.6, skinBase, outfitShade, rim);
+      if (!isFlash) {
+        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(fLowElbow.x - 3, fLowElbow.y - 2);
+        ctx.lineTo(fLowElbow.x + 3, fLowElbow.y + 3);
+        ctx.stroke();
+      }
+      ctx.fillStyle = skinBase;
+      ctx.beginPath();
+      ctx.arc(fLowHand.x, fLowHand.y, 6.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Front arm (upper)
     const fArmBase = f.id === 'sukuna' ? skinBase : f.id === 'toji' ? '#18181b' : outfitBase;
-    this.drawLimbSegment(ctx, hipX + 12, hipY - 46, fElbow.x, fElbow.y, 8.8, 7, fArmBase, outfitShade, rim);
-    this.drawLimbSegment(ctx, fElbow.x, fElbow.y, fHand.x, fHand.y, 7.2, 5.6, f.id === 'sukuna' ? skinBase : fArmBase, outfitShade, rim);
+    this.drawLimbSegment(ctx, hipX + 12, hipY - 46, fElbow.x, fElbow.y, f.id === 'sukuna' ? 10.2 : 8.8, f.id === 'sukuna' ? 7.8 : 7, fArmBase, outfitShade, rim);
+    this.drawLimbSegment(ctx, fElbow.x, fElbow.y, fHand.x, fHand.y, f.id === 'sukuna' ? 8.2 : 7.2, f.id === 'sukuna' ? 6.4 : 5.6, f.id === 'sukuna' ? skinBase : fArmBase, outfitShade, rim);
 
     // Sukuna wrist curse band
     if (f.id === 'sukuna' && !isFlash) {
       ctx.strokeStyle = '#09090b';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(fElbow.x - 3, fElbow.y - 2);
       ctx.lineTo(fElbow.x + 3, fElbow.y + 3);
@@ -2110,6 +2523,20 @@ export class ArenaRenderer {
         ctx.lineTo(0, 3);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+      } else if (f.id === 'kashimo') {
+        // Charged Nyoi lightning staff crackling with cyan CE
+        ctx.strokeStyle = '#0891b2';
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        ctx.moveTo(-28, 0);
+        ctx.lineTo(64, 0);
+        ctx.stroke();
+        ctx.strokeStyle = '#ecfeff';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-28, 0);
+        ctx.lineTo(64, 0);
         ctx.stroke();
       }
       ctx.restore();
@@ -2814,6 +3241,162 @@ export class ArenaRenderer {
     }
   }
 
+  private drawWorldCutOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    wc: WorldCutState,
+    time: number,
+    state: RenderContextState,
+  ): void {
+    const progress = 1 - wc.timer / wc.duration;
+
+    // Project target world coordinates into screen coordinates
+    const sx = w * 0.5 + (wc.targetX - state.cameraX) * state.cameraZoom;
+    const sy = h * 0.55 + (wc.targetY - state.cameraY) * state.cameraZoom;
+
+    ctx.save();
+    if (!wc.severed) {
+      // Phase 1: Spacetime freezes & darkens into inverted chant abyss!
+      const dimAlpha = Math.min(0.76, progress * 1.45);
+      ctx.fillStyle = `rgba(3, 1, 6, ${dimAlpha})`;
+      ctx.fillRect(0, 0, w, h);
+
+      // 5D targeting plane lines radiating across the whole universe through the target
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(wc.angle);
+      const guideAlpha = 0.28 + Math.sin(time * 28) * 0.16;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${guideAlpha})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([18, 12]);
+      ctx.beginPath();
+      ctx.moveTo(-w * 1.4, 0);
+      ctx.lineTo(w * 1.4, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Thin razor locking beam
+      ctx.strokeStyle = `rgba(239, 68, 68, ${Math.min(1, progress * 2.1)})`;
+      ctx.lineWidth = 3 + progress * 6;
+      ctx.beginPath();
+      ctx.moveTo(-w * 1.4, 0);
+      ctx.lineTo(w * 1.4, 0);
+      ctx.stroke();
+
+      // Spinning 5D diamond reticle locking onto the target's existence
+      ctx.rotate(time * 3.8);
+      const rSize = 140 - progress * 68;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(-rSize * 0.5, -rSize * 0.5, rSize, rSize);
+      ctx.rotate(Math.PI * 0.25);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-rSize * 0.42, -rSize * 0.42, rSize * 0.84, rSize * 0.84);
+      ctx.restore();
+
+      // Iconic incantation calligraphy band across top-center
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillRect(0, h * 0.14, w, 92);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.14);
+      ctx.lineTo(w, h * 0.14);
+      ctx.moveTo(0, h * 0.14 + 92);
+      ctx.lineTo(w, h * 0.14 + 92);
+      ctx.stroke();
+
+      ctx.font = '800 32px "Barlow Condensed", sans-serif';
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText('竜の鱗  ·  反発  ·  番の流星', w * 0.5, h * 0.14 + 38);
+      ctx.font = '700 18px "Barlow Condensed", sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('SCALE OF THE DRAGON  ·  RECOIL  ·  TWIN METEORS', w * 0.5, h * 0.14 + 70);
+      ctx.restore();
+    } else {
+      // Phase 2 & 3: THE ENTIRE WORLD & SPACETIME SPLIT IN HALF!
+      const severProg = Math.min(1, (0.52 - wc.timer / wc.duration) / 0.52);
+      const riftWidth = Math.max(8, 120 * Math.pow(severProg, 0.65));
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(wc.angle);
+
+      // Pure black 5D non-existence abyss widening between the two severed halves of reality!
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.96)';
+      ctx.fillRect(-w * 1.6, -riftWidth * 0.5, w * 3.2, riftWidth);
+
+      // Chromatic aberration split echoes (Cyan & Crimson spacetime separation!)
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.72)';
+      ctx.fillRect(-w * 1.6, -riftWidth * 0.5 - 12, w * 3.2, 8);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.fillRect(-w * 1.6, riftWidth * 0.5 + 4, w * 3.2, 9);
+
+      // Jagged blinding white edges tearing the two halves apart
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(-w * 1.6, -riftWidth * 0.5);
+      ctx.lineTo(w * 1.6, -riftWidth * 0.5);
+      ctx.moveTo(-w * 1.6, riftWidth * 0.5);
+      ctx.lineTo(w * 1.6, riftWidth * 0.5);
+      ctx.stroke();
+
+      // Central hyper-bright 5D cut filament inside the void
+      ctx.strokeStyle = '#fef2f2';
+      ctx.lineWidth = 6 * (1 - severProg * 0.65) + 2;
+      ctx.beginPath();
+      ctx.moveTo(-w * 1.6, 0);
+      ctx.lineTo(w * 1.6, 0);
+      ctx.stroke();
+
+      // Floating dimensional stars/fractures inside the severed void
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 18; i++) {
+        const fx = Math.sin(i * 71.3 + time * 1.4) * w * 0.65;
+        const fy = Math.cos(i * 39.7) * riftWidth * 0.36;
+        ctx.fillRect(fx, fy, 4 + (i % 4) * 3, 2);
+      }
+      ctx.restore();
+
+      // Drifting shattered glass reality shards in screen space
+      for (const s of wc.shards) {
+        const px = w * 0.5 + (s.x - state.cameraX) * state.cameraZoom;
+        const py = h * 0.55 + (s.y - state.cameraY) * state.cameraZoom;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(s.rot);
+        ctx.fillStyle = s.color;
+        ctx.globalAlpha = Math.max(0.15, 1 - severProg * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(0, -s.size);
+        ctx.lineTo(s.size * 0.55, s.size * 0.2);
+        ctx.lineTo(-s.size * 0.45, s.size * 0.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Dramatic final stamp
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = '900 44px "Barlow Condensed", sans-serif';
+      ctx.fillStyle = '#050507';
+      ctx.fillText('WORLD CUTTING SLASH', w * 0.5 + 3, h * 0.19 + 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('WORLD CUTTING SLASH', w * 0.5, h * 0.19);
+      ctx.font = '700 18px "Barlow Condensed", sans-serif';
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText('EXISTENCE · SPACETIME · INFINITY SEVERED', w * 0.5, h * 0.19 + 30);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   private drawDomainCollapseOverlay(
     ctx: CanvasRenderingContext2D,
     w: number,
@@ -2960,6 +3543,222 @@ export class ArenaRenderer {
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(spec.domainKanji, slideX + 330, h * 0.62);
+
+    ctx.restore();
+  }
+
+  private drawArenaInferno(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+    const t = state.time;
+    const w = state.stageWidth;
+    const gy = state.groundY;
+    const fade = Math.min(1, state.arenaInfernoTimer / 1.8);
+
+    ctx.save();
+    // Rising molten orange atmospheric glow lighting up the entire sky
+    const heatGrad = ctx.createLinearGradient(0, gy - 420, 0, gy + 50);
+    heatGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    heatGrad.addColorStop(0.55, `rgba(180, 38, 12, ${0.22 * fade})`);
+    heatGrad.addColorStop(0.86, `rgba(234, 88, 12, ${0.42 * fade})`);
+    heatGrad.addColorStop(1, `rgba(254, 240, 138, ${0.52 * fade})`);
+    ctx.fillStyle = heatGrad;
+    ctx.fillRect(-180, gy - 420, w + 360, 480);
+
+    // Molten glowing ground fissures spanning the full stage
+    ctx.strokeStyle = `rgba(254, 215, 170, ${0.78 * fade})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-140, gy + 4);
+    for (let x = -120; x <= w + 140; x += 48) {
+      const flicker = Math.sin(x * 0.07 + t * 9) * 3;
+      ctx.lineTo(x, gy + 4 + flicker);
+    }
+    ctx.stroke();
+
+    // Roaring multi-layer wall of fire across the entire arena floor!
+    const flameCount = 36;
+    for (let i = 0; i < flameCount; i++) {
+      const fx = -100 + (i / (flameCount - 1)) * (w + 200);
+      const pulse = Math.sin(t * (7 + (i % 5) * 1.4) + i * 1.7);
+      const fHeight = (68 + (i % 4) * 26 + pulse * 24) * fade;
+      const fWidth = 42 + (i % 3) * 14;
+
+      // Outer crimson/orange tongue
+      ctx.fillStyle = `rgba(220, 38, 38, ${0.52 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(fx - fWidth, gy + 12);
+      ctx.quadraticCurveTo(fx - fWidth * 0.25 + pulse * 10, gy - fHeight * 0.55, fx + pulse * 14, gy - fHeight);
+      ctx.quadraticCurveTo(fx + fWidth * 0.25 + pulse * 6, gy - fHeight * 0.5, fx + fWidth, gy + 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner molten amber-gold core
+      ctx.fillStyle = `rgba(249, 115, 22, ${0.65 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(fx - fWidth * 0.58, gy + 8);
+      ctx.quadraticCurveTo(fx + pulse * 6, gy - fHeight * 0.42, fx + pulse * 8, gy - fHeight * 0.68);
+      ctx.quadraticCurveTo(fx + fWidth * 0.22, gy - fHeight * 0.35, fx + fWidth * 0.58, gy + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blinding white-yellow heart
+      ctx.fillStyle = `rgba(254, 249, 195, ${0.55 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(fx - fWidth * 0.26, gy + 5);
+      ctx.quadraticCurveTo(fx, gy - fHeight * 0.26, fx + pulse * 4, gy - fHeight * 0.38);
+      ctx.quadraticCurveTo(fx + fWidth * 0.14, gy - fHeight * 0.2, fx + fWidth * 0.26, gy + 5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawFugaApocalypseOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    fg: FugaApocalypseState,
+    time: number,
+    groundY: number,
+  ): void {
+    ctx.save();
+    const elapsed = fg.duration - fg.timer;
+    const chargeDur = fg.duration * 0.44;
+
+    if (!fg.detonated) {
+      // Phase 1: Scorched darkness gathering around Sukuna's blazing bow-arrow of OPEN: FURNACE
+      const p = Math.min(1, elapsed / chargeDur);
+      ctx.fillStyle = `rgba(14, 4, 2, ${0.45 + p * 0.3})`;
+      ctx.fillRect(0, 0, w, h);
+
+      // Blinding drawn arrow & furnace halo
+      const gx = fg.originX;
+      const gy = fg.originY;
+      const coreR = 26 + p * 74;
+      const halo = ctx.createRadialGradient(gx, gy, 4, gx, gy, coreR * 3.4);
+      halo.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      halo.addColorStop(0.24, 'rgba(254, 240, 138, 0.9)');
+      halo.addColorStop(0.55, 'rgba(234, 88, 12, 0.55)');
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(gx, gy, coreR * 3.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Drawn flame arrow blazing toward center
+      const len = 140 + p * 180;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 5 + p * 8;
+      ctx.beginPath();
+      ctx.moveTo(gx - len * 0.45, gy);
+      ctx.lineTo(gx + len * 0.55, gy);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 14 + p * 12;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(gx - len * 0.5, gy);
+      ctx.lineTo(gx + len * 0.6, gy);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Iconic incantation banner
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '700 44px "Cinzel", Georgia, serif';
+      ctx.fillText('「 開 · 竈 」', w * 0.5, h * 0.22);
+      ctx.fillStyle = '#fb923c';
+      ctx.font = '700 20px "Barlow Condensed", sans-serif';
+      ctx.fillText('DIVINE FLAME · FURNACE OPENING', w * 0.5, h * 0.27);
+      ctx.restore();
+      return;
+    }
+
+    // Phase 2: END-OF-THE-WORLD THERMOBARIC EXPLOSION & RISING MUSHROOM PILLAR!
+    const blastT = Math.min(1, (elapsed - chargeDur) / (fg.duration - chargeDur));
+    const fadeOut = Math.max(0, 1 - Math.max(0, blastT - 0.35) / 0.65);
+
+    // Full-screen incandescent inferno sky wash
+    const skyWash = ctx.createRadialGradient(
+      fg.blastX,
+      groundY - 120,
+      40,
+      fg.blastX,
+      groundY - 120,
+      w * (0.45 + blastT * 0.9),
+    );
+    skyWash.addColorStop(0, `rgba(255, 255, 255, ${0.95 * fadeOut})`);
+    skyWash.addColorStop(0.28, `rgba(254, 240, 138, ${0.88 * fadeOut})`);
+    skyWash.addColorStop(0.58, `rgba(234, 88, 12, ${0.76 * fadeOut})`);
+    skyWash.addColorStop(0.84, `rgba(127, 29, 29, ${0.58 * fadeOut})`);
+    skyWash.addColorStop(1, `rgba(15, 5, 2, ${0.32 * fadeOut})`);
+    ctx.fillStyle = skyWash;
+    ctx.fillRect(0, 0, w, h);
+
+    // Colossal central furnace pillar soaring past the top of the screen
+    const colW = (170 + blastT * 290);
+    const colGrad = ctx.createLinearGradient(fg.blastX - colW, 0, fg.blastX + colW, 0);
+    colGrad.addColorStop(0, `rgba(220, 38, 38, ${0.1 * fadeOut})`);
+    colGrad.addColorStop(0.25, `rgba(234, 88, 12, ${0.78 * fadeOut})`);
+    colGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.96 * fadeOut})`);
+    colGrad.addColorStop(0.75, `rgba(234, 88, 12, ${0.78 * fadeOut})`);
+    colGrad.addColorStop(1, `rgba(220, 38, 38, ${0.1 * fadeOut})`);
+    ctx.fillStyle = colGrad;
+    ctx.fillRect(fg.blastX - colW, 0, colW * 2, h);
+
+    // Expanding horizontal mushroom shockwave crown near the sky!
+    const crownW = 240 + blastT * 760;
+    const crownY = groundY - 220 - blastT * 310;
+    const crown = ctx.createRadialGradient(fg.blastX, crownY, 30, fg.blastX, crownY, crownW);
+    crown.addColorStop(0, `rgba(254, 249, 195, ${0.9 * fadeOut})`);
+    crown.addColorStop(0.45, `rgba(249, 115, 22, ${0.72 * fadeOut})`);
+    crown.addColorStop(0.8, `rgba(153, 27, 27, ${0.52 * fadeOut})`);
+    crown.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = crown;
+    ctx.beginPath();
+    ctx.ellipse(fg.blastX, crownY, crownW, 130 + blastT * 110, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twin expanding supersonic shockwave rings tearing outward
+    for (let rIdx = 0; rIdx < 2; rIdx++) {
+      const rr = (blastT * 1.15 + rIdx * 0.18) * w * 0.85;
+      ctx.strokeStyle = rIdx === 0 ? `rgba(255,255,255,${0.9 * fadeOut})` : `rgba(251,146,60,${0.7 * fadeOut})`;
+      ctx.lineWidth = (18 - blastT * 14) * (rIdx === 0 ? 1 : 0.65);
+      ctx.beginPath();
+      ctx.ellipse(fg.blastX, groundY - 90, rr, rr * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Secondary ground fire pillars erupting across the arena width
+    for (const pil of fg.firePillars) {
+      const ph = pil.height * (0.45 + 0.55 * Math.sin(time * pil.speed + pil.phase)) * Math.min(1, blastT * 4) * fadeOut;
+      const pg = ctx.createLinearGradient(pil.x, groundY, pil.x, groundY - ph);
+      pg.addColorStop(0, `rgba(254, 240, 138, ${0.85 * fadeOut})`);
+      pg.addColorStop(0.5, `rgba(234, 88, 12, ${0.65 * fadeOut})`);
+      pg.addColorStop(1, 'rgba(153, 27, 27, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.moveTo(pil.x - pil.width * 0.5, groundY + 30);
+      ctx.quadraticCurveTo(pil.x, groundY - ph, pil.x + pil.width * 0.5, groundY + 30);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Flying scorched debris & burning embers
+    for (const d of fg.debris) {
+      ctx.fillStyle = d.color;
+      ctx.globalAlpha = fadeOut;
+      ctx.fillRect(d.x - d.size * 0.5, d.y - d.size * 0.5, d.size, d.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // Initial whiteout flash right on the detonation frame
+    if (blastT < 0.22) {
+      const whiteAlpha = (1 - blastT / 0.22) * 0.88;
+      ctx.fillStyle = `rgba(255, 252, 235, ${whiteAlpha})`;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     ctx.restore();
   }

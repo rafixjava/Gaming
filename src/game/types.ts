@@ -13,7 +13,7 @@ export type FighterId =
   | 'kashimo'
   | 'hakari';
 export type PublicFighterId = Exclude<FighterId, 'sukuna'>;
-export type GameMode = 'local' | 'cpu';
+export type GameMode = 'local' | 'cpu' | 'duo' | 'squad';
 export type CpuDifficulty = 'grade2' | 'grade1' | 'special';
 
 export type ScreenPhase =
@@ -37,6 +37,7 @@ export type ActionState =
   | 'heavy'
   | 'special'
   | 'domain'
+  | 'world_cut'
   | 'hurt'
   | 'ko'
   | 'victory';
@@ -126,9 +127,22 @@ export interface HudFighterSnapshot {
   stolenTechnique: string | null;
   stolenReady: boolean;
   stolenCooldown: number;
+  worldCutReady: boolean;
+  worldCutUsed: boolean;
+  fugaReady: boolean;
+}
+
+export interface SquadEnemyHud {
+  id: FighterId;
+  name: string;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  primaryColor: string;
 }
 
 export interface HudSnapshot {
+  mode: GameMode;
   phase: 'intro' | 'fighting' | 'domain_cutin' | 'domain_collapse' | 'round_over' | 'match_over';
   round: number;
   timerSec: number;
@@ -136,6 +150,7 @@ export interface HudSnapshot {
   announcementSub: string;
   p1: HudFighterSnapshot;
   p2: HudFighterSnapshot;
+  squadEnemies: SquadEnemyHud[];
   activeDomainOwner: 'p1' | 'p2' | 'clash' | null;
   activeDomainName: string;
   winnerSide: 'p1' | 'p2' | 'draw' | null;
@@ -220,7 +235,7 @@ export interface FighterEntity {
   redCooldown: number;
   comboCount: number;
   comboTimer: number;
-  comboBuffer: 'light' | 'heavy' | 'special' | 'domain' | 'dash' | 'counter' | 'amp' | 'steal' | 'red' | 'summon' | null;
+  comboBuffer: 'light' | 'heavy' | 'special' | 'domain' | 'dash' | 'counter' | 'amp' | 'steal' | 'red' | 'summon' | 'world_cut' | null;
   comboBufferTimer: number;
   coyoteTimer: number;
   squashX: number;
@@ -234,6 +249,7 @@ export interface FighterEntity {
   mahoraga: MahoragaState | null;
   mahoragaDestroyed: boolean;
   stolen: StolenTechniqueState | null;
+  worldCutUsed: boolean;
   afterimages: Array<{ x: number; y: number; facing: 1 | -1; alpha: number; color: string }>;
 }
 
@@ -361,4 +377,31 @@ export interface DomainCollapseState {
   timer: number;
   duration: number;
   cracks: Array<{ x1: number; y1: number; x2: number; y2: number; width: number }>;
+}
+
+export interface WorldCutState {
+  owner: 'p1' | 'p2';
+  targetSide: 'p1' | 'p2';
+  originX: number;
+  originY: number;
+  targetX: number;
+  targetY: number;
+  angle: number;
+  timer: number;
+  duration: number;
+  severed: boolean;
+  shards: Array<{ x: number; y: number; vx: number; vy: number; size: number; rot: number; color: string }>;
+}
+
+export interface FugaApocalypseState {
+  owner: 'p1' | 'p2';
+  originX: number;
+  originY: number;
+  blastX: number;
+  blastY: number;
+  timer: number;
+  duration: number;
+  detonated: boolean;
+  firePillars: Array<{ x: number; height: number; width: number; phase: number; speed: number }>;
+  debris: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string }>;
 }

@@ -114,6 +114,19 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                   : '[T] Steal Technique Ready'}
               </span>
             )}
+            {hud.p1.id === 'sukuna' && hud.p1.worldCutReady && (
+              <span className="text-white font-bold tracking-wider animate-pulse drop-shadow-[0_0_8px_rgba(239,68,68,0.95)]">
+                [X] WORLD CUTTING SLASH · 5D ONE-SHOT
+              </span>
+            )}
+            {hud.p1.id === 'sukuna' && hud.p1.worldCutUsed && (
+              <span className="text-slate-500">World Cut Spent</span>
+            )}
+            {hud.p1.id === 'sukuna' && hud.p1.fugaReady && (
+              <span className="text-amber-300 font-bold tracking-wider animate-pulse drop-shadow-[0_0_8px_rgba(249,115,22,0.95)]">
+                [H] FUGA · FURNACE READY
+              </span>
+            )}
             {hud.p1.activeShadow && !hud.p1.mahoragaActive && (
               <span className="text-emerald-300">Next Shadow: {hud.p1.activeShadow}</span>
             )}
@@ -133,6 +146,11 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           <div className="font-mono text-3xl font-bold text-white tabular-nums leading-none drop-shadow">
             {String(hud.timerSec).padStart(2, '0')}
           </div>
+          {hud.squadEnemies.length > 0 && (
+            <div className="mt-0.5 text-[10px] font-mono tracking-widest text-amber-300 font-semibold">
+              1v{hud.squadEnemies.length}
+            </div>
+          )}
           {hud.activeDomainOwner && (
             <div className="mt-1 text-[10px] font-condensed uppercase tracking-widest text-red-300 whitespace-nowrap">
               {hud.activeDomainOwner === 'clash' ? 'Domain Clash' : hud.activeDomainName}
@@ -140,38 +158,87 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           )}
         </div>
 
-        {/* P2 Bar */}
+        {/* P2 / Squad Enemy Bars */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between mb-1 px-1">
-            <div className="flex items-center gap-1.5">
-              <span className="mr-2 font-mono text-xs text-slate-200 tabular-nums">
-                {hud.p2.hp}
-              </span>
-              {[0, 1].map((i) => (
-                <span
-                  key={i}
-                  className={`h-2.5 w-2.5 rounded-sm border ${
-                    i < hud.p2.roundsWon
-                      ? 'bg-red-500 border-red-200'
-                      : 'bg-black/60 border-slate-600'
-                  }`}
-                />
-              ))}
+          {hud.squadEnemies.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-1.5">
+                  {[0, 1].map((i) => (
+                    <span
+                      key={i}
+                      className={`h-2.5 w-2.5 rounded-sm border ${
+                        i < hud.p2.roundsWon
+                          ? 'bg-red-500 border-red-200'
+                          : 'bg-black/60 border-slate-600'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-red-300 tracking-wider uppercase">
+                  Enemy Squad · {hud.squadEnemies.filter((e) => e.alive).length}/{hud.squadEnemies.length} Alive
+                </span>
+              </div>
+              {hud.squadEnemies.map((enemy, idx) => {
+                const eSpec = FIGHTERS[enemy.id];
+                const pct = Math.max(0, (enemy.hp / enemy.maxHp) * 100);
+                return (
+                  <div key={`${enemy.id}_${idx}`} className={enemy.alive ? '' : 'opacity-45'}>
+                    <div className="flex items-center justify-between px-1 text-[11px] leading-tight mb-0.5">
+                      <span className="font-mono text-slate-200 tabular-nums">
+                        {enemy.alive ? enemy.hp : 'KO'}
+                      </span>
+                      <span className="font-display font-bold text-white truncate">
+                        {eSpec.name}
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full bg-[#090c12]/90 border border-slate-700/90 rounded-sm overflow-hidden flex justify-end">
+                      <div
+                        className="h-full transition-all duration-100"
+                        style={{
+                          width: `${pct}%`,
+                          background: `linear-gradient(270deg, ${eSpec.primaryColor}, ${eSpec.secondaryColor})`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <span className="font-display text-sm md:text-base font-bold text-white truncate">
-              {p2Spec.name}
-            </span>
-          </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between mb-1 px-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="mr-2 font-mono text-xs text-slate-200 tabular-nums">
+                    {hud.p2.hp}
+                  </span>
+                  {[0, 1].map((i) => (
+                    <span
+                      key={i}
+                      className={`h-2.5 w-2.5 rounded-sm border ${
+                        i < hud.p2.roundsWon
+                          ? 'bg-red-500 border-red-200'
+                          : 'bg-black/60 border-slate-600'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-display text-sm md:text-base font-bold text-white truncate">
+                  {p2Spec.name}
+                </span>
+              </div>
 
-          <div className="h-4 w-full bg-[#090c12]/90 border border-slate-700/90 rounded-sm overflow-hidden flex justify-end">
-            <div
-              className="h-full transition-all duration-100"
-              style={{
-                width: `${p2HpPct}%`,
-                background: `linear-gradient(270deg, ${p2Spec.primaryColor}, ${p2Spec.secondaryColor})`,
-              }}
-            />
-          </div>
+              <div className="h-4 w-full bg-[#090c12]/90 border border-slate-700/90 rounded-sm overflow-hidden flex justify-end">
+                <div
+                  className="h-full transition-all duration-100"
+                  style={{
+                    width: `${p2HpPct}%`,
+                    background: `linear-gradient(270deg, ${p2Spec.primaryColor}, ${p2Spec.secondaryColor})`,
+                  }}
+                />
+              </div>
+            </>
+          )}
 
           {/* Unboxed status line for P2 */}
           <div className="mt-1 flex flex-wrap justify-end items-center gap-x-3 gap-y-0.5 px-1 text-[11px] font-mono">
@@ -273,7 +340,7 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           </div>
           <div className="mt-1 text-[10px] font-mono text-slate-400">
             WASD · F/G/H Attack · Q Counter · C Amp · R Domain
-            {hud.p1.id === 'sukuna' ? ' · T Steal · Y Mahoraga' : hud.p1.id === 'gojo' ? ' · T Red' : ''} · Shift Dash
+            {hud.p1.id === 'sukuna' ? ' · T Steal · Y Mahoraga · X World Cut (Low HP)' : hud.p1.id === 'gojo' ? ' · T Red' : ''} · Shift Dash
           </div>
         </div>
 

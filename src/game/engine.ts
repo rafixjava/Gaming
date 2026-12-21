@@ -8,6 +8,7 @@ import type {
   FighterEntity,
   FighterId,
   FloatingCallout,
+  FugaApocalypseState,
   GameMode,
   HudSnapshot,
   MahoragaState,
@@ -16,6 +17,7 @@ import type {
   Projectile,
   SlashEffect,
   StealBeamEffect,
+  WorldCutState,
 } from './types';
 
 const STAGE_WIDTH = 1280;
@@ -91,6 +93,7 @@ interface InputFrame {
   stealPressed: boolean;
   redPressed: boolean;
   summonPressed: boolean;
+  worldCutPressed: boolean;
   upPressed: boolean;
 }
 
@@ -138,6 +141,7 @@ function createFighter(side: 'p1' | 'p2', id: FighterId, roundsWon = 0): Fighter
     mahoraga: null,
     mahoragaDestroyed: false,
     stolen: null,
+    worldCutUsed: false,
     afterimages: [],
   };
 }
@@ -183,9 +187,11 @@ export class FightingGameEngine {
   private difficulty: CpuDifficulty = 'grade1';
   private p1Id: FighterId = 'gojo';
   private p2Id: FighterId = 'yuji';
+  private squadIds: FighterId[] = ['gojo', 'yuji', 'megumi'];
 
   private p1: FighterEntity;
   private p2: FighterEntity;
+  private extraEnemies: FighterEntity[] = [];
   private projectiles: Projectile[] = [];
   private slashes: SlashEffect[] = [];
   private stealBeams: StealBeamEffect[] = [];
@@ -194,6 +200,11 @@ export class FightingGameEngine {
   private nextProjectileId = 1;
   private domain: DomainState | null = null;
   private domainCollapse: DomainCollapseState | null = null;
+  private worldCut: WorldCutState | null = null;
+  private fugaApocalypse: FugaApocalypseState | null = null;
+  private arenaInfernoTimer = 0;
+  private infernoTickCooldown = 0;
+  private infernoOwner: 'p1' | 'p2' = 'p1';
 
   private phase: HudSnapshot['phase'] = 'intro';
   private phaseTimer = 1.4;
@@ -221,8 +232,8 @@ export class FightingGameEngine {
   private onHudUpdate: (snap: HudSnapshot) => void;
   private onMatchComplete: (summary: MatchSummary) => void;
 
-  private cpuDecisionTimer = 0.25;
-  private cpuAction: 'idle' | 'approach' | 'retreat' | 'block' = 'approach';
+  private enemyCpuTimers: number[] = [0.22, 0.36, 0.5];
+  private enemyCpuActions: Array<'idle' | 'approach' | 'retreat' | 'block'> = ['approach', 'approach', 'retreat'];
 
   private keyDownBound: (e: KeyboardEvent) => void;
   private keyUpBound: (e: KeyboardEvent) => void;
@@ -250,28 +261,77 @@ export class FightingGameEngine {
     this.blurBound = this.handleBlur.bind(this);
   }
 
+  private isSquadMode(): boolean {
+    return this.mode === 'duo' || this.mode === 'squad';
+  }
+
+  private getEnemyHpScale(): number {
+    if (this.mode === 'duo') return 0.85;
+    if (this.mode === 'squad') return 0.74;
+    return 1;
+  }
+
+  private getEnemies(): FighterEntity[] {
+    return [this.p2, ...this.extraEnemies];
+  }
+
+  private getLivingEnemies(): FighterEntity[] {
+    return this.getEnemies().filter((e) => e.hp > 0);
+  }
+
+  private getClosestLivingEnemy(): FighterEntity {
+    const living = this.getLivingEnemies();
+    if (living.length === 0) return this.p2;
+    let best = living[0];
+    let bestDist = Math.abs(best.x - this.p1.x);
+    for (let i = 1; i < living.length; i++) {
+      const d = Math.abs(living[i].x - this.p1.x);
+      if (d < bestDist) {
+        best = living[i];
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
   public startMatch(
     mode: GameMode,
     p1Id: FighterId,
     p2Id: FighterId,
     difficulty: CpuDifficulty,
+    squadIds?: FighterId[],
   ): void {
     this.mode = mode;
     this.difficulty = difficulty;
     this.p1Id = p1Id;
-    this.p2Id = p2Id === 'sukuna' ? 'gojo' : p2Id;
+    const sanitizedP2: FighterId = p2Id === 'sukuna' ? 'gojo' : p2Id;
+    const fallbackSquad: FighterId[] = [sanitizedP2, 'yuji', 'megumi'];
+    const rawSquad = squadIds && squadIds.length > 0 ? squadIds : fallbackSquad;
+    this.squadIds = [0, 1, 2].map((i) => {
+      const pick = rawSquad[i] ?? fallbackSquad[i];
+      return pick === 'sukuna' ? 'gojo' : pick;
+    });
+    this.p2Id = this.isSquadMode() ? this.squadIds[0] : sanitizedP2;
     this.round = 1;
     this.matchDuration = 0;
     this.domainsCast = 0;
     this.winnerSide = null;
     this.p1 = createFighter('p1', this.p1Id, 0);
     this.p2 = createFighter('p2', this.p2Id, 0);
+    this.extraEnemies = [];
     this.resetRoundEntities();
 
     this.phase = 'intro';
     this.phaseTimer = 1.45;
     this.announcement = 'ROUND 1';
-    this.announcementSub = p1Id === 'sukuna' ? 'THE KING OF CURSES DESCENDS' : 'FIGHT';
+    this.announcementSub =
+      p1Id === 'sukuna'
+        ? 'THE KING OF CURSES DESCENDS'
+        : this.mode === 'duo'
+        ? '1 VS 2 DUEL'
+        : this.mode === 'squad'
+        ? 'SOLO VS SQUAD'
+        : 'FIGHT';
     this.paused = false;
 
     this.attachListeners();
@@ -315,8 +375,28 @@ export class FightingGameEngine {
   private resetRoundEntities(): void {
     const p1Wins = this.p1.roundsWon;
     const p2Wins = this.p2.roundsWon;
+    const hpScale = this.getEnemyHpScale();
     this.p1 = createFighter('p1', this.p1Id, p1Wins);
     this.p2 = createFighter('p2', this.p2Id, p2Wins);
+    if (this.isSquadMode()) {
+      this.p2.hp = Math.round(this.p2.spec.maxHp * hpScale);
+      const count = this.mode === 'duo' ? 2 : 3;
+      const spawns = count === 2 ? [890, 1065] : [855, 1005, 1145];
+      this.p2.x = spawns[0];
+      this.extraEnemies = [];
+      for (let i = 1; i < count; i++) {
+        const extra = createFighter('p2', this.squadIds[i], 0);
+        extra.x = spawns[i];
+        extra.hp = Math.round(extra.spec.maxHp * hpScale);
+        extra.ce = 25;
+        this.extraEnemies.push(extra);
+      }
+      this.p1.x = 270;
+    } else {
+      this.extraEnemies = [];
+    }
+    this.enemyCpuTimers = [0.18, 0.34, 0.5];
+    this.enemyCpuActions = ['approach', 'approach', 'retreat'];
     this.projectiles = [];
     this.slashes = [];
     this.stealBeams = [];
@@ -324,6 +404,10 @@ export class FightingGameEngine {
     this.callouts = [];
     this.domain = null;
     this.domainCollapse = null;
+    this.worldCut = null;
+    this.fugaApocalypse = null;
+    this.arenaInfernoTimer = 0;
+    this.infernoTickCooldown = 0;
     this.roundTimer = ROUND_TIME_SEC;
     this.hitstopTimer = 0;
     this.blackFlashTimer = 0;
@@ -387,12 +471,13 @@ export class FightingGameEngine {
       stealPressed: this.consumePressed(['KeyT']),
       redPressed: this.consumePressed(['KeyT']),
       summonPressed: this.consumePressed(['KeyY']),
+      worldCutPressed: this.consumePressed(['KeyX']),
     };
   }
 
   private readP2Input(): InputFrame {
-    if (this.mode === 'cpu') {
-      return this.computeCpuInput();
+    if (this.mode !== 'local') {
+      return this.computeCpuInputFor(this.p2, this.p1, 0);
     }
     return {
       left: this.heldKeys.has('ArrowLeft'),
@@ -410,10 +495,11 @@ export class FightingGameEngine {
       stealPressed: false,
       redPressed: this.consumePressed(['KeyN', 'Numpad7']),
       summonPressed: false,
+      worldCutPressed: this.consumePressed(['Period', 'Numpad9']),
     };
   }
 
-  private computeCpuInput(): InputFrame {
+  private computeCpuInputFor(enemy: FighterEntity, target: FighterEntity, slotIdx: number): InputFrame {
     const f: InputFrame = {
       left: false,
       right: false,
@@ -430,86 +516,92 @@ export class FightingGameEngine {
       stealPressed: false,
       redPressed: false,
       summonPressed: false,
+      worldCutPressed: false,
     };
 
-    const dist = Math.abs(this.p1.x - this.p2.x);
-    const dirToP1 = this.p1.x > this.p2.x ? 1 : -1;
-    const aggro = this.difficulty === 'special' ? 0.94 : this.difficulty === 'grade1' ? 0.72 : 0.45;
+    const dist = Math.abs(target.x - enemy.x);
+    const dirToTarget = target.x > enemy.x ? 1 : -1;
+    const baseAggro = this.difficulty === 'special' ? 0.94 : this.difficulty === 'grade1' ? 0.72 : 0.45;
+    // Slight stagger in squad matches so enemies coordinate fairly rather than deleting P1 on frame 1
+    const aggro = this.isSquadMode() ? baseAggro * (slotIdx === 0 ? 0.8 : slotIdx === 1 ? 0.66 : 0.56) : baseAggro;
 
     // CPU reacts to active opposing Domain with its Domain Counter!
     if (
       this.domain &&
       this.domain.owner === 'p1' &&
-      this.p2.counterTimer <= 0 &&
-      this.p2.ce >= this.p2.spec.domainCounterCost &&
-      Math.random() < aggro * 0.18
+      enemy.counterTimer <= 0 &&
+      enemy.ce >= enemy.spec.domainCounterCost &&
+      Math.random() < aggro * 0.16
     ) {
       f.counterPressed = true;
     }
 
     // CPU attempts Domain Amplification against Gojo's 24/7 Infinity!
     if (
-      this.p1.id === 'gojo' &&
-      this.p2.domainAmpTimer <= 0 &&
-      this.p2.domainAmpCooldown <= 0 &&
-      this.p2.ce >= this.p2.spec.domainAmpCost &&
+      target.id === 'gojo' &&
+      enemy.domainAmpTimer <= 0 &&
+      enemy.domainAmpCooldown <= 0 &&
+      enemy.ce >= enemy.spec.domainAmpCost &&
       dist < 240 &&
       Math.random() < aggro * 0.045
     ) {
       f.ampPressed = true;
     }
 
-    if (this.cpuDecisionTimer <= 0) {
-      this.cpuDecisionTimer = this.difficulty === 'special' ? 0.15 : 0.25 + Math.random() * 0.22;
+    if ((this.enemyCpuTimers[slotIdx] ?? 0) <= 0) {
+      this.enemyCpuTimers[slotIdx] =
+        (this.difficulty === 'special' ? 0.16 : 0.25 + Math.random() * 0.24) + slotIdx * 0.04;
       const r = Math.random();
-      if (this.p1.state === 'special' || this.p1.state === 'heavy') {
-        this.cpuAction = r < aggro * 0.7 ? 'block' : 'retreat';
-      } else if (dist > 250) {
-        this.cpuAction = r < 0.8 ? 'approach' : 'idle';
-      } else if (dist < 130 && r < 0.2) {
-        this.cpuAction = 'retreat';
+      const preferredSpacing = this.isSquadMode() ? 95 + slotIdx * 78 : 0;
+      if (target.state === 'special' || target.state === 'heavy') {
+        this.enemyCpuActions[slotIdx] = r < aggro * 0.7 ? 'block' : 'retreat';
+      } else if (dist > 250 + preferredSpacing) {
+        this.enemyCpuActions[slotIdx] = r < 0.82 ? 'approach' : 'idle';
+      } else if (dist < 115 + preferredSpacing * 0.35 && r < (this.isSquadMode() && slotIdx > 0 ? 0.42 : 0.2)) {
+        this.enemyCpuActions[slotIdx] = 'retreat';
       } else {
-        this.cpuAction = r < 0.65 ? 'approach' : 'idle';
+        this.enemyCpuActions[slotIdx] = r < 0.65 ? 'approach' : 'idle';
       }
     }
 
-    if (this.cpuAction === 'approach') {
-      if (dirToP1 > 0) f.right = true;
+    const action = this.enemyCpuActions[slotIdx] ?? 'approach';
+    if (action === 'approach') {
+      if (dirToTarget > 0) f.right = true;
       else f.left = true;
       if (dist > 340 && Math.random() < aggro * 0.09) f.dashPressed = true;
-    } else if (this.cpuAction === 'retreat') {
-      if (dirToP1 > 0) f.left = true;
+    } else if (action === 'retreat') {
+      if (dirToTarget > 0) f.left = true;
       else f.right = true;
-    } else if (this.cpuAction === 'block') {
+    } else if (action === 'block') {
       f.down = true;
     }
 
-    if (this.p2.ce >= 100 && Math.random() < aggro * 0.055) {
+    if (enemy.ce >= 100 && (!this.domain || this.domain.owner === 'p1') && Math.random() < aggro * 0.05) {
       f.domainPressed = true;
     } else if (
-      this.p2.id === 'gojo' &&
-      this.p2.redCooldown <= 0 &&
-      this.p2.ce >= 18 &&
+      enemy.id === 'gojo' &&
+      enemy.redCooldown <= 0 &&
+      enemy.ce >= 18 &&
       dist > 140 &&
       dist < 520 &&
       Math.random() < aggro * 0.052
     ) {
       f.redPressed = true;
     } else if (
-      this.p2.id === 'megumi' &&
-      !this.p2.mahoraga?.active &&
-      !this.p2.mahoragaDestroyed &&
-      this.p2.ce >= this.p2.spec.specialCost &&
-      Math.random() < aggro * 0.06
+      enemy.id === 'megumi' &&
+      !enemy.mahoraga?.active &&
+      !enemy.mahoragaDestroyed &&
+      enemy.ce >= enemy.spec.specialCost &&
+      Math.random() < aggro * 0.055
     ) {
       f.specialPressed = true;
-    } else if (dist > 220 && this.p2.ce >= this.p2.spec.specialCost && Math.random() < aggro * 0.038) {
+    } else if (dist > 220 && enemy.ce >= enemy.spec.specialCost && Math.random() < aggro * 0.036) {
       f.specialPressed = true;
-    } else if (dist < 250 && Math.random() < aggro * 0.048) {
+    } else if (dist < 250 && Math.random() < aggro * 0.046) {
       f.heavyPressed = true;
-    } else if (dist < 138 && Math.random() < aggro * 0.1) {
+    } else if (dist < 138 && Math.random() < aggro * 0.095) {
       f.lightPressed = true;
-    } else if (this.p2.grounded && Math.random() < 0.009) {
+    } else if (enemy.grounded && Math.random() < 0.009) {
       f.upPressed = true;
     }
 
@@ -532,7 +624,9 @@ export class FightingGameEngine {
 
   private step(dt: number): void {
     this.time += dt;
-    this.cpuDecisionTimer -= dt;
+    for (let i = 0; i < this.enemyCpuTimers.length; i++) {
+      this.enemyCpuTimers[i] -= dt;
+    }
 
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 52);
     this.hitstopFlashTimer = Math.max(0, this.hitstopFlashTimer - dt);
@@ -578,6 +672,220 @@ export class FightingGameEngine {
       return;
     }
 
+    if (this.worldCut) {
+      const wc = this.worldCut;
+      wc.timer -= dt;
+      const attacker = wc.owner === 'p1' ? this.p1 : this.p2;
+      const target = wc.targetSide === 'p1' ? this.p1 : this.p2;
+      this.pressedKeys.clear();
+
+      // Track target slightly during chant so the 5D cut locks cleanly onto their existence
+      if (!wc.severed) {
+        wc.targetX = target.x;
+        wc.targetY = target.y - 84;
+        // Dramatic slow camera pull toward Sukuna & victim
+        const midX = (attacker.x + target.x) * 0.5;
+        this.cameraX += (midX - this.cameraX) * Math.min(1, dt * 6);
+        this.cameraZoom += (1.14 - this.cameraZoom) * Math.min(1, dt * 5);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 4 + (1 - wc.timer / wc.duration) * 18);
+
+        if (wc.timer <= wc.duration * 0.52) {
+          // 5D SEVER MOMENT — slices through spacetime, Infinity, blocks, and Mahoraga!
+          wc.severed = true;
+          soundEngine.playWorldCutSever();
+          this.shakeIntensity = 52;
+          this.hitstopFlashTimer = 0.38;
+          this.voidKoFlashTimer = 0.42;
+
+          // Shatter reality shards along the entire diagonal cut line
+          for (let i = 0; i < 48; i++) {
+            const frac = (i / 47) * 2 - 1;
+            const px = wc.targetX + Math.cos(wc.angle) * frac * 760;
+            const py = wc.targetY + Math.sin(wc.angle) * frac * 760;
+            const perp = wc.angle + Math.PI * 0.5 * (i % 2 === 0 ? 1 : -1);
+            const spd = 120 + Math.random() * 440;
+            wc.shards.push({
+              x: px,
+              y: py,
+              vx: Math.cos(perp) * spd + (Math.random() - 0.5) * 90,
+              vy: Math.sin(perp) * spd + (Math.random() - 0.5) * 90,
+              size: 10 + Math.random() * 24,
+              rot: Math.random() * Math.PI * 2,
+              color: i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? '#ef4444' : '#06b6d4',
+            });
+          }
+
+          // Destroy any opposing domain & sever every target (whole squad when cast by P1!)
+          if (this.domain && this.domain.owner !== wc.owner) {
+            this.domain = null;
+          }
+          const targets = wc.owner === 'p1' ? this.getLivingEnemies() : [this.p1];
+          for (const t of targets) {
+            if (t.mahoraga?.active) {
+              t.mahoraga.hp = 0;
+              t.mahoraga.active = false;
+              t.mahoragaDestroyed = true;
+              this.spawnCallout(t.mahoraga.x, t.mahoraga.y - 230, 'MAHORAGA SEVERED FROM EXISTENCE', '#ef4444', 28);
+            }
+            // One-shot ANY target bypassing Gojo's Infinity, block, counters, and invulnerability!
+            t.hp = 0;
+            t.counterTimer = 0;
+            t.invulnTimer = 0;
+            t.state = 'ko';
+            this.spawnRing(t.x, t.y - 84, 150, '#ffffff');
+            this.spawnBurst(t.x, t.y - 84, '#ef4444', 36, 620);
+          }
+          this.spawnCallout(
+            target.x,
+            target.y - 196,
+            targets.length > 1 ? 'SQUAD SEVERED · 5D ONE-SHOT' : 'SPACETIME SEVERED · ONE-SHOT',
+            '#ffffff',
+            34,
+          );
+          soundEngine.playKo();
+          this.emitHud();
+        }
+      } else {
+        // Drift severed spacetime glass shards in eerie slow-mo
+        for (const s of wc.shards) {
+          s.x += s.vx * dt * 0.45;
+          s.y += s.vy * dt * 0.45;
+          s.rot += dt * 1.4;
+        }
+        this.cameraZoom += (1.0 - this.cameraZoom) * Math.min(1, dt * 2.5);
+        this.updateParticles(dt * 0.35);
+      }
+
+      this.updateCallouts(dt * 0.7);
+      this.hudAccumulator += dt;
+      if (this.hudAccumulator >= 0.05) {
+        this.hudAccumulator = 0;
+        this.emitHud();
+      }
+      if (wc.timer <= 0) {
+        this.worldCut = null;
+        this.finishRound();
+      }
+      return;
+    }
+
+    if (this.fugaApocalypse) {
+      const fg = this.fugaApocalypse;
+      fg.timer -= dt;
+      this.pressedKeys.clear();
+      const progress = 1 - fg.timer / fg.duration;
+
+      if (!fg.detonated) {
+        // Build tension: pull camera slightly toward the blazing furnace arrow!
+        this.cameraX += (fg.originX - this.cameraX) * Math.min(1, dt * 4.5);
+        this.cameraZoom += (1.08 - this.cameraZoom) * Math.min(1, dt * 4);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 4 + progress * 20);
+        if (Math.random() < 0.85) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 80 + Math.random() * 210;
+          this.spawnParticle(
+            fg.originX + Math.cos(ang) * r,
+            fg.originY + Math.sin(ang) * r,
+            -Math.cos(ang) * 280,
+            -Math.sin(ang) * 280,
+            3 + Math.random() * 4,
+            Math.random() < 0.5 ? '#fef08a' : '#f97316',
+            0.28,
+            0,
+            'ember',
+          );
+        }
+
+        if (fg.timer <= fg.duration * 0.56) {
+          // END-OF-THE-WORLD THERMOBARIC DETONATION!
+          fg.detonated = true;
+          soundEngine.playFugaExplosion();
+          this.shakeIntensity = 58;
+          this.hitstopFlashTimer = 0.48;
+          this.voidKoFlashTimer = 0.28;
+          this.arenaInfernoTimer = 9.5;
+          this.infernoOwner = fg.owner;
+          this.infernoTickCooldown = 0.45;
+
+          // Build fiery blast pillars across the entire arena floor
+          for (let i = 0; i < 16; i++) {
+            fg.firePillars.push({
+              x: (i / 15) * STAGE_WIDTH,
+              height: 280 + Math.random() * 340,
+              width: 90 + Math.random() * 110,
+              phase: Math.random() * Math.PI * 2,
+              speed: 4 + Math.random() * 5,
+            });
+          }
+          for (let i = 0; i < 64; i++) {
+            const ang = -Math.PI * (0.05 + Math.random() * 0.9);
+            const spd = 240 + Math.random() * 680;
+            fg.debris.push({
+              x: fg.blastX + (Math.random() - 0.5) * 180,
+              y: fg.blastY + (Math.random() - 0.5) * 80,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd,
+              size: 6 + Math.random() * 18,
+              color: i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? '#f97316' : '#1c1917',
+            });
+          }
+
+          const attacker = fg.owner === 'p1' ? this.p1 : this.p2;
+          const targets = fg.owner === 'p1' ? this.getLivingEnemies() : [this.p1];
+          for (const t of targets) {
+            if (t.mahoraga?.active) {
+              const mult = this.adaptMahoragaTo(t.mahoraga, 'fire');
+              const mahoDmg = Math.round(780 * mult);
+              this.damageMahoraga(t, mahoDmg, t.mahoraga.x, t.mahoraga.y - 115);
+            }
+            const rawDmg = t.id === 'gojo' ? 610 : 760;
+            // Inside Malevolent Shrine, Fuga is a sure-hit thermobaric shockwave that bypasses Infinity & block!
+            this.applyHit(
+              attacker,
+              t,
+              rawDmg,
+              Math.sign(t.x - fg.originX || attacker.facing) * 620,
+              -420,
+              true,
+              true,
+              'fire',
+              true,
+              true,
+            );
+            this.spawnBurst(t.x, t.y - 90, '#f97316', 32, 580);
+            this.spawnRing(t.x, t.y - 90, 110, '#fef08a');
+          }
+          this.spawnCallout(fg.blastX, 240, 'OPEN · DIVINE FLAME FURNACE', '#fef08a', 38);
+          this.spawnCallout(fg.blastX, 286, 'ARENA IGNITED', '#fb923c', 26);
+          this.emitHud();
+        }
+      } else {
+        // Pull camera back wide to witness the entire burning wasteland!
+        this.cameraX += (STAGE_WIDTH * 0.5 - this.cameraX) * Math.min(1, dt * 4.2);
+        this.cameraZoom += (0.94 - this.cameraZoom) * Math.min(1, dt * 3.5);
+        for (const d of fg.debris) {
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+          d.vy += 680 * dt;
+        }
+        this.updateParticles(dt * 0.65);
+      }
+
+      this.updateCallouts(dt * 0.75);
+      this.hudAccumulator += dt;
+      if (this.hudAccumulator >= 0.05) {
+        this.hudAccumulator = 0;
+        this.emitHud();
+      }
+      if (fg.timer <= 0) {
+        this.fugaApocalypse = null;
+        if (this.p1.hp <= 0 || this.getLivingEnemies().length === 0) {
+          this.finishRound();
+        }
+      }
+      return;
+    }
+
     if (this.domain && this.domain.cutinTimer > 0) {
       this.domain.cutinTimer -= dt;
       // Allow players to trigger Domain Counter RIGHT during the cut-in react window!
@@ -587,8 +895,22 @@ export class FightingGameEngine {
       if (this.mode === 'local' && (this.pressedKeys.has('KeyU') || this.pressedKeys.has('Numpad4'))) {
         this.activateDomainCounter(this.p2);
       }
+      // Allow Mahoraga users (Sukuna [Y] / Megumi [H or L]) to summon Mahoraga right after being trapped in a domain!
+      if (this.p1.id === 'sukuna' && this.pressedKeys.has('KeyY')) {
+        this.summonMahoragaFor(this.p1);
+      } else if (this.p1.id === 'megumi' && this.pressedKeys.has('KeyH')) {
+        this.summonMahoragaFor(this.p1);
+      }
+      if (this.mode === 'local' && this.p2.id === 'megumi' && (this.pressedKeys.has('KeyL') || this.pressedKeys.has('Numpad3'))) {
+        this.summonMahoragaFor(this.p2);
+      }
       this.updateParticles(dt * 0.45);
       this.pressedKeys.clear();
+      if (!this.domain) {
+        this.phase = 'fighting';
+        this.emitHud();
+        return;
+      }
       if (this.domain.cutinTimer <= 0) {
         this.phase = 'fighting';
         this.resolveDomainInstantEffects();
@@ -614,7 +936,9 @@ export class FightingGameEngine {
         this.emitHud();
       }
       this.updateFighterPassive(this.p1, dt);
-      this.updateFighterPassive(this.p2, dt);
+      for (const e of this.getEnemies()) {
+        this.updateFighterPassive(e, dt);
+      }
       this.pressedKeys.clear();
       this.updateCamera(dt);
       return;
@@ -671,20 +995,74 @@ export class FightingGameEngine {
     const p2In = this.readP2Input();
     this.pressedKeys.clear();
 
-    this.updateFighter(this.p1, this.p2, p1In, dt);
-    this.updateFighter(this.p2, this.p1, p2In, dt);
-    this.updateMahoraga(this.p1, this.p2, dt);
-    this.updateMahoraga(this.p2, this.p1, dt);
+    const primaryTarget = this.getClosestLivingEnemy();
+    this.updateFighter(this.p1, primaryTarget, p1In, dt);
+
+    const enemies = this.getEnemies();
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (enemy.hp <= 0) {
+        enemy.state = 'ko';
+        this.updateFighterPassive(enemy, dt);
+        this.applyPhysics(enemy, dt);
+        if (enemy.mahoraga?.active) {
+          enemy.mahoraga.active = false;
+        }
+        continue;
+      }
+      const input = i === 0 ? p2In : this.computeCpuInputFor(enemy, this.p1, i);
+      this.updateFighter(enemy, this.p1, input, dt);
+    }
+
+    this.updateMahoraga(this.p1, primaryTarget, dt);
+    for (const enemy of enemies) {
+      if (enemy.hp > 0) {
+        this.updateMahoraga(enemy, this.p1, dt);
+      }
+    }
+
     this.resolvePushbox();
     this.updateProjectiles(dt);
     this.updateDomain(dt);
+
+    // Persistent burning arena inferno ignited by Sukuna's Fuga detonation!
+    if (this.arenaInfernoTimer > 0) {
+      this.arenaInfernoTimer = Math.max(0, this.arenaInfernoTimer - dt);
+      if (Math.random() < 0.75) {
+        this.spawnParticle(
+          Math.random() * STAGE_WIDTH,
+          GROUND_Y - Math.random() * 18,
+          (Math.random() - 0.5) * 65,
+          -140 - Math.random() * 240,
+          2.8 + Math.random() * 4.2,
+          Math.random() < 0.4 ? '#fef08a' : Math.random() < 0.8 ? '#f97316' : '#dc2626',
+          0.45 + Math.random() * 0.45,
+          -120,
+          'ember',
+        );
+      }
+      this.infernoTickCooldown -= dt;
+      if (this.infernoTickCooldown <= 0) {
+        this.infernoTickCooldown = 0.5;
+        const burnTargets = this.infernoOwner === 'p1' ? this.getLivingEnemies() : [this.p1];
+        for (const bt of burnTargets) {
+          if (bt.id === 'sukuna') continue;
+          const burnDmg = bt.id === 'gojo' ? 14 : 18;
+          bt.hp = Math.max(0, bt.hp - burnDmg);
+          bt.hitFlashTimer = Math.max(bt.hitFlashTimer, 0.06);
+          this.spawnBurst(bt.x, bt.y - 24, '#f97316', 5, 160);
+          this.spawnCallout(bt.x, bt.y - 128, `-${burnDmg} BURN`, '#fb923c', 15);
+        }
+      }
+    }
+
     this.updateSlashes(dt);
     this.updateStealBeams(dt);
     this.updateParticles(dt);
     this.updateCallouts(dt);
     this.updateCamera(dt);
 
-    if (this.p1.hp <= 0 || this.p2.hp <= 0 || this.roundTimer <= 0) {
+    if (this.p1.hp <= 0 || this.getLivingEnemies().length === 0 || this.roundTimer <= 0) {
       this.finishRound();
     }
 
@@ -810,6 +1188,51 @@ export class FightingGameEngine {
     this.spawnCallout(f.mahoraga.x, f.mahoraga.y - 295, 'DIVINE GENERAL MAHORAGA', '#ffffff', 28);
     this.spawnRing(f.mahoraga.x, f.mahoraga.y - 120, 72, '#facc15');
     this.spawnBurst(f.mahoraga.x, f.mahoraga.y - 110, '#facc15', 22, 340);
+
+    // If summoned while trapped inside an opposing Domain Expansion:
+    // Mahoraga shatters ANY closed-barrier domain — EXCEPT Sukuna's open-barrier Malevolent Shrine!
+    if (this.domain && this.domain.owner !== f.side) {
+      if (this.domain.fighterId === 'sukuna') {
+        f.mahoraga.wheelSpinVel = 16;
+        this.spawnCallout(f.mahoraga.x, f.mahoraga.y - 255, 'OPEN BARRIER · CANNOT SHATTER!', '#fca5a5', 24);
+        this.spawnCallout(STAGE_WIDTH * 0.5, 245, 'MALEVOLENT SHRINE HAS NO BARRIER', '#ef4444', 22);
+      } else {
+        const brokenSpec = FIGHTERS[this.domain.fighterId];
+        const mx = f.mahoraga.x;
+        const my = f.mahoraga.y - 120;
+        f.mahoraga.wheelSpinVel = 24;
+        f.invulnTimer = Math.max(f.invulnTimer, 0.75);
+        f.state = 'idle';
+        f.stateTimer = 0;
+
+        soundEngine.playDomainCollapse();
+        soundEngine.playMahoragaWheelTurn();
+        this.shakeIntensity = 38;
+        this.hitstopFlashTimer = 0.28;
+        this.spawnRing(mx, my, 128, '#fef08a');
+        this.spawnRing(mx, my, 178, brokenSpec.primaryColor);
+        for (let i = 0; i < 36; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 220 + Math.random() * 520;
+          this.spawnParticle(
+            mx + (Math.random() - 0.5) * 90,
+            my + (Math.random() - 0.5) * 110,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd - 140,
+            6 + Math.random() * 9,
+            i % 3 === 0 ? '#fde047' : i % 3 === 1 ? brokenSpec.primaryColor : '#f8fafc',
+            0.9 + Math.random() * 0.5,
+            520,
+            'shard',
+          );
+        }
+        this.spawnCallout(mx, my - 150, `MAHORAGA SHATTERS ${brokenSpec.domainName.toUpperCase()}!`, '#fde047', 30);
+        this.spawnCallout(STAGE_WIDTH * 0.5, 245, 'CLOSED BARRIER BROKEN', '#ffffff', 24);
+        this.domain = null;
+        this.phase = 'fighting';
+      }
+    }
+
     this.emitHud();
     return true;
   }
@@ -1272,7 +1695,15 @@ export class FightingGameEngine {
       this.activateDomainAmp(f);
     }
 
-    if (input.summonPressed && f.id === 'sukuna') {
+    if (input.worldCutPressed && f.id === 'sukuna') {
+      f.comboBuffer = 'world_cut';
+      f.comboBufferTimer = 0.16;
+      if (['idle', 'run', 'jump', 'block', 'dash', 'light1', 'light2', 'light3'].includes(f.state)) {
+        f.comboBuffer = null;
+        this.triggerWorldCuttingSlash(f, opp);
+        return;
+      }
+    } else if (input.summonPressed && f.id === 'sukuna') {
       f.comboBuffer = 'summon';
       f.comboBufferTimer = 0.14;
       if (['idle', 'run', 'jump', 'block', 'dash'].includes(f.state)) {
@@ -1325,6 +1756,15 @@ export class FightingGameEngine {
       !f.mahoraga?.active;
 
     if (trappedInVoid) {
+      // Even while frozen inside Unlimited Void, Mahoraga users can summon Mahoraga to shatter the barrier!
+      if (f.id === 'sukuna' && input.summonPressed && this.summonMahoragaFor(f)) {
+        this.applyPhysics(f, dt);
+        return;
+      }
+      if (f.id === 'megumi' && input.specialPressed && this.summonMahoragaFor(f)) {
+        this.applyPhysics(f, dt);
+        return;
+      }
       f.state = 'hurt';
       f.vx *= 0.85;
       this.applyPhysics(f, dt);
@@ -1429,6 +1869,12 @@ export class FightingGameEngine {
     const action = f.comboBuffer;
     if (!action) return;
 
+    if (action === 'world_cut' && f.id === 'sukuna') {
+      f.comboBuffer = null;
+      this.triggerWorldCuttingSlash(f, opp);
+      return;
+    }
+
     if (action === 'summon' && f.id === 'sukuna') {
       f.comboBuffer = null;
       this.summonMahoragaFor(f);
@@ -1483,12 +1929,27 @@ export class FightingGameEngine {
     }
 
     if (action === 'special') {
+      if (f.id === 'sukuna') {
+        const inOwnDomain =
+          Boolean(this.domain) &&
+          this.domain?.owner === f.side &&
+          this.domain?.fighterId === 'sukuna';
+        if (!inOwnDomain) {
+          f.comboBuffer = null;
+          this.spawnCallout(f.x, f.y - 205, 'FUGA REQUIRES MALEVOLENT SHRINE [R]', '#fb923c', 20);
+          return;
+        }
+      }
       if (f.ce >= f.spec.specialCost) {
         f.comboBuffer = null;
         if (!f.spec.infiniteCe) f.ce -= f.spec.specialCost;
+        if (f.id === 'sukuna') {
+          this.triggerFugaApocalypse(f, opp);
+          return;
+        }
         f.state = 'special';
         f.stateTimer = 0;
-        f.stateDuration = f.id === 'dabura' ? 0.46 : f.id === 'sukuna' ? 0.56 : 0.62;
+        f.stateDuration = f.id === 'dabura' ? 0.46 : 0.62;
         f.hitConfirmed = false;
         f.vx *= 0.2;
         f.facing = opp.x >= f.x ? 1 : -1;
@@ -1633,7 +2094,17 @@ export class FightingGameEngine {
         } else {
           const baseReach = isEliteH2h ? 136 : f.id === 'megumi' || f.id === 'toji' ? 132 : 120;
           const reach = f.attackVariant === 'step' ? baseReach + 22 : f.attackVariant === 'sweep' ? baseReach + 18 : baseReach;
-          if (dx > -18 && dx < reach && dy < 115) {
+          const hitTargets =
+            f.side === 'p1' && this.isSquadMode()
+              ? this.getLivingEnemies().filter((e) => {
+                  const edx = (e.x - f.x) * f.facing;
+                  const edy = Math.abs(e.y - f.y);
+                  return edx > -18 && edx < reach && edy < 115;
+                })
+              : dx > -18 && dx < reach && dy < 115
+              ? [opp]
+              : [];
+          if (hitTargets.length > 0) {
             f.hitConfirmed = true;
             const tierBonus = f.id === 'sukuna' ? 24 : f.id === 'gojo' || f.id === 'dabura' ? 22 : 0;
             const dmg =
@@ -1642,17 +2113,19 @@ export class FightingGameEngine {
               tierBonus;
             const kbX = f.facing * (f.state === 'light3' ? 420 : f.attackVariant === 'sweep' ? 280 : 155);
             const kbY = f.state === 'light3' ? -260 : f.attackVariant === 'sweep' ? -210 : -30;
-            this.applyHit(f, opp, dmg, kbX, kbY, f.state === 'light3' || f.attackVariant === 'sweep', false, 'melee', false, false);
+            for (const ht of hitTargets) {
+              this.applyHit(f, ht, dmg, kbX, kbY, f.state === 'light3' || f.attackVariant === 'sweep', false, 'melee', false, false);
+              this.spawnSlash(
+                ht.x,
+                f.attackVariant === 'sweep' ? ht.y - 26 : ht.y - 84,
+                f.attackVariant === 'sweep' ? 0.08 : (Math.random() - 0.5) * 1.1,
+                135,
+                8,
+                f.spec.primaryColor,
+                '#ffffff',
+              );
+            }
             if (f.id === 'sukuna') soundEngine.playSukunaSlash('dismantle');
-            this.spawnSlash(
-              opp.x,
-              f.attackVariant === 'sweep' ? opp.y - 26 : opp.y - 84,
-              f.attackVariant === 'sweep' ? 0.08 : (Math.random() - 0.5) * 1.1,
-              135,
-              8,
-              f.spec.primaryColor,
-              '#ffffff',
-            );
           } else if (opp.mahoraga?.active) {
             const mdx = (opp.mahoraga.x - f.x) * f.facing;
             const mdy = Math.abs(opp.mahoraga.y - f.y);
@@ -2122,31 +2595,7 @@ export class FightingGameEngine {
             angle: 0,
           });
         } else if (f.id === 'sukuna') {
-          soundEngine.playDivineFlame();
-          this.shakeIntensity = Math.max(this.shakeIntensity, 30);
-          this.spawnCallout(f.x, f.y - 175, 'DIVINE FLAME: FUGA', '#fb923c', 30);
-          this.spawnProjectile({
-            owner: f.side,
-            fighterId: f.id,
-            kind: 'fuga',
-            phenomenon: 'fire',
-            x: f.x + f.facing * 98,
-            y: f.y - 90,
-            vx: f.facing * 950,
-            vy: 0,
-            radius: 102,
-            width: 230,
-            height: 165,
-            damage: 350,
-            knockbackX: f.facing * 860,
-            knockbackY: -440,
-            life: 1.5,
-            maxLife: 1.5,
-            color: '#ea580c',
-            secondaryColor: '#fef9c3',
-            angle: f.facing === 1 ? 0 : Math.PI,
-            bypassInfinity: false,
-          });
+          this.triggerFugaApocalypse(f, opp);
         } else if (f.id === 'dabura') {
           // Light-speed forward blink before unleashing the black-sun photon nova!
           const startX = f.x;
@@ -2742,159 +3191,173 @@ export class FightingGameEngine {
     if (!this.domain || this.domain.sureHitResolved || this.domain.owner === 'clash') return;
     this.domain.sureHitResolved = true;
 
-    const target = this.domain.owner === 'p1' ? this.p2 : this.p1;
+    const targets = this.domain.owner === 'p1' ? this.getLivingEnemies() : [this.p1];
 
-    // Malevolent Shrine: UNSURVIVABLE shredding execution for standard fighters without a counter!
-    // Gojo (close #2 rival) takes crushing lethal-tier burst instead of instant delete, giving him clutch counterplay.
+    // Malevolent Shrine: UNSURVIVABLE shredding execution for every uncountered target inside!
     if (this.domain.fighterId === 'sukuna') {
-      if (target.mahoraga?.active) {
-        const mult = this.adaptMahoragaTo(target.mahoraga, 'domain');
-        const shrineMahoDmg = Math.round(520 * mult);
-        this.spawnCallout(
-          target.mahoraga.x,
-          target.mahoraga.y - 220,
-          mult <= 0.2 ? 'MAHORAGA ENDURES THE SHRINE' : `SHRINE SHREDS MAHORAGA · -${shrineMahoDmg}`,
-          '#fde047',
-          24,
-        );
-        this.damageMahoraga(target, shrineMahoDmg, target.mahoraga.x, target.mahoraga.y - 115);
-        return;
-      }
-      if (target.counterTimer > 0) {
-        soundEngine.playDomainCounter('simple');
-        this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · BARELY HOLDS`, '#fca5a5', 24);
-        return;
-      }
-      soundEngine.playSukunaSlash('cleave');
-      this.shakeIntensity = 38;
-      this.hitstopFlashTimer = 0.25;
-      for (let i = 0; i < 18; i++) {
-        this.spawnSlash(
-          target.x + (Math.random() - 0.5) * 200,
-          target.y - 80 + (Math.random() - 0.5) * 160,
-          Math.random() * Math.PI,
-          280 + Math.random() * 140,
-          12 + Math.random() * 6,
-          '#dc2626',
-          '#ffffff',
-        );
-      }
-      this.spawnBurst(target.x, target.y - 84, '#dc2626', 40, 560);
-      this.spawnBurst(target.x, target.y - 84, '#1c1917', 24, 420);
-      this.spawnRing(target.x, target.y - 84, 72, '#ef4444');
-      if (target.id === 'gojo') {
-        target.hp = Math.max(0, target.hp - 720);
-        this.spawnCallout(target.x, target.y - 195, 'MALEVOLENT SHRINE · SHREDDED!', '#ef4444', 30);
-        if (target.hp <= 0) {
-          soundEngine.playKo();
-          target.state = 'ko';
-          this.finishRound();
+      let playedShrine = false;
+      for (const target of targets) {
+        if (target.mahoraga?.active) {
+          const mult = this.adaptMahoragaTo(target.mahoraga, 'domain');
+          const shrineMahoDmg = Math.round(520 * mult);
+          this.spawnCallout(
+            target.mahoraga.x,
+            target.mahoraga.y - 220,
+            mult <= 0.2 ? 'MAHORAGA ENDURES THE SHRINE' : `SHRINE SHREDS MAHORAGA · -${shrineMahoDmg}`,
+            '#fde047',
+            24,
+          );
+          this.damageMahoraga(target, shrineMahoDmg, target.mahoraga.x, target.mahoraga.y - 115);
+          continue;
         }
-        return;
+        if (target.counterTimer > 0) {
+          soundEngine.playDomainCounter('simple');
+          this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · BARELY HOLDS`, '#fca5a5', 24);
+          continue;
+        }
+        if (!playedShrine) {
+          playedShrine = true;
+          soundEngine.playSukunaSlash('cleave');
+          this.shakeIntensity = 38;
+          this.hitstopFlashTimer = 0.25;
+        }
+        for (let i = 0; i < 12; i++) {
+          this.spawnSlash(
+            target.x + (Math.random() - 0.5) * 200,
+            target.y - 80 + (Math.random() - 0.5) * 160,
+            Math.random() * Math.PI,
+            280 + Math.random() * 140,
+            12 + Math.random() * 6,
+            '#dc2626',
+            '#ffffff',
+          );
+        }
+        this.spawnBurst(target.x, target.y - 84, '#dc2626', 28, 520);
+        this.spawnRing(target.x, target.y - 84, 72, '#ef4444');
+        if (target.id === 'gojo') {
+          target.hp = Math.max(0, target.hp - 720);
+          this.spawnCallout(target.x, target.y - 195, 'MALEVOLENT SHRINE · SHREDDED!', '#ef4444', 30);
+          if (target.hp <= 0) {
+            soundEngine.playKo();
+            target.state = 'ko';
+          }
+          continue;
+        }
+        soundEngine.playKo();
+        target.hp = 0;
+        target.state = 'ko';
+        this.spawnCallout(target.x, target.y - 195, 'TORN TO PIECES · MALEVOLENT SHRINE', '#ef4444', 32);
       }
-      soundEngine.playKo();
-      target.hp = 0;
-      target.state = 'ko';
-      this.spawnCallout(target.x, target.y - 195, 'TORN TO PIECES · MALEVOLENT SHRINE', '#ef4444', 32);
-      this.finishRound();
+      if (this.p1.hp <= 0 || this.getLivingEnemies().length === 0) {
+        this.finishRound();
+      }
       return;
     }
 
     // Dabura's Tier 3 Reverse Crossing: Gojo-tier light/darkness domain!
     if (this.domain.fighterId === 'dabura') {
-      if (target.mahoraga?.active) {
-        const mult = this.adaptMahoragaTo(target.mahoraga, 'domain');
-        const hit = Math.round(580 * mult);
-        this.spawnCallout(target.mahoraga.x, target.mahoraga.y - 220, mult <= 0.2 ? 'MAHORAGA ENDURES LIGHT' : `CROSSING SHATTERS · -${hit}`, '#fde047', 25);
-        this.damageMahoraga(target, hit, target.mahoraga.x, target.mahoraga.y - 115);
-        return;
-      }
-      if (target.counterTimer > 0) {
-        soundEngine.playDomainCounter('simple');
-        this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · HELD`, '#fef08a', 24);
-        return;
-      }
-      soundEngine.playUnlimitedVoidKo();
-      soundEngine.playLightLance();
-      this.shakeIntensity = 38;
-      this.hitstopFlashTimer = 0.26;
-      this.spawnBurst(target.x, target.y - 86, '#fef9c3', 40, 580);
-      this.spawnBurst(target.x, target.y - 86, '#f59e0b', 28, 460);
-      this.spawnRing(target.x, target.y - 86, 98, '#fef9c3');
-      this.spawnSlash(target.x, target.y - 88, 0.42, 420, 14, '#f59e0b', '#ffffff');
-      this.spawnSlash(target.x, target.y - 88, -0.42, 420, 14, '#f59e0b', '#ffffff');
-      if (target.id === 'gojo' || target.id === 'sukuna') {
-        target.hp = Math.max(0, target.hp - 800);
-        this.spawnCallout(target.x, target.y - 195, 'REVERSE CROSSING · -800!', '#fde047', 31);
-        if (target.hp <= 0) {
-          soundEngine.playKo();
-          target.state = 'ko';
-          this.finishRound();
+      let playedCrossing = false;
+      for (const target of targets) {
+        if (target.mahoraga?.active) {
+          const mult = this.adaptMahoragaTo(target.mahoraga, 'domain');
+          const hit = Math.round(580 * mult);
+          this.spawnCallout(target.mahoraga.x, target.mahoraga.y - 220, mult <= 0.2 ? 'MAHORAGA ENDURES LIGHT' : `CROSSING SHATTERS · -${hit}`, '#fde047', 25);
+          this.damageMahoraga(target, hit, target.mahoraga.x, target.mahoraga.y - 115);
+          continue;
         }
-        return;
+        if (target.counterTimer > 0) {
+          soundEngine.playDomainCounter('simple');
+          this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · HELD`, '#fef08a', 24);
+          continue;
+        }
+        if (!playedCrossing) {
+          playedCrossing = true;
+          soundEngine.playUnlimitedVoidKo();
+          soundEngine.playLightLance();
+          this.shakeIntensity = 38;
+          this.hitstopFlashTimer = 0.26;
+        }
+        this.spawnBurst(target.x, target.y - 86, '#fef9c3', 28, 520);
+        this.spawnRing(target.x, target.y - 86, 98, '#fef9c3');
+        this.spawnSlash(target.x, target.y - 88, 0.42, 420, 14, '#f59e0b', '#ffffff');
+        this.spawnSlash(target.x, target.y - 88, -0.42, 420, 14, '#f59e0b', '#ffffff');
+        if (target.id === 'gojo' || target.id === 'sukuna') {
+          target.hp = Math.max(0, target.hp - 800);
+          this.spawnCallout(target.x, target.y - 195, 'REVERSE CROSSING · -800!', '#fde047', 31);
+          if (target.hp <= 0) {
+            soundEngine.playKo();
+            target.state = 'ko';
+          }
+          continue;
+        }
+        soundEngine.playKo();
+        target.hp = 0;
+        target.state = 'ko';
+        this.spawnCallout(target.x, target.y - 195, 'ERASED · REVERSE CROSSING', '#fde047', 33);
       }
-      soundEngine.playKo();
-      target.hp = 0;
-      target.state = 'ko';
-      this.spawnCallout(target.x, target.y - 195, 'ERASED · REVERSE CROSSING', '#fde047', 33);
-      this.finishRound();
+      if (this.p1.hp <= 0 || this.getLivingEnemies().length === 0) {
+        this.finishRound();
+      }
       return;
     }
 
     if (this.domain.fighterId !== 'gojo') return;
 
-    if (target.mahoraga?.active) {
-      const mult = this.adaptMahoragaTo(target.mahoraga, 'void');
-      const mahoVoidDmg = Math.round(560 * mult);
-      const userVoidDmg = Math.round(mahoVoidDmg * 0.42);
-      target.hp = Math.max(0, target.hp - userVoidDmg);
-      this.spawnCallout(
-        target.x,
-        target.y - 205,
-        mult <= 0.2 ? 'MAHORAGA ADAPTED · VOID NULLIFIED' : `VOID SHATTERS MAHORAGA · -${mahoVoidDmg}`,
-        '#fde047',
-        24,
-      );
-      this.damageMahoraga(target, mahoVoidDmg, target.mahoraga.x, target.mahoraga.y - 120);
-      if (target.hp <= 0) {
-        soundEngine.playKo();
-        target.state = 'ko';
-        this.finishRound();
+    let playedVoid = false;
+    for (const target of targets) {
+      if (target.mahoraga?.active) {
+        const mult = this.adaptMahoragaTo(target.mahoraga, 'void');
+        const mahoVoidDmg = Math.round(560 * mult);
+        const userVoidDmg = Math.round(mahoVoidDmg * 0.42);
+        target.hp = Math.max(0, target.hp - userVoidDmg);
+        this.spawnCallout(
+          target.x,
+          target.y - 205,
+          mult <= 0.2 ? 'MAHORAGA ADAPTED · VOID NULLIFIED' : `VOID SHATTERS MAHORAGA · -${mahoVoidDmg}`,
+          '#fde047',
+          24,
+        );
+        this.damageMahoraga(target, mahoVoidDmg, target.mahoraga.x, target.mahoraga.y - 120);
+        if (target.hp <= 0) {
+          soundEngine.playKo();
+          target.state = 'ko';
+        }
+        continue;
       }
-      return;
-    }
 
-    if (target.counterTimer > 0) {
-      soundEngine.playDomainCounter('simple');
-      this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · HELD`, '#bae6fd', 24);
-      return;
-    }
-
-    if (target.id === 'sukuna') {
-      // Uncountered Unlimited Void deals huge damage + stun to Sukuna (Gojo CAN win!)
-      soundEngine.playUnlimitedVoidKo();
-      this.voidKoFlashTimer = 0.5;
-      this.shakeIntensity = 34;
-      target.hp = Math.max(0, target.hp - 820);
-      target.state = 'hurt';
-      target.stateTimer = 0;
-      target.stateDuration = 0.9;
-      this.spawnCallout(target.x, target.y - 190, 'UNLIMITED VOID · -820!', '#e0f2fe', 30);
-      if (target.hp <= 0) {
-        soundEngine.playKo();
-        target.state = 'ko';
-        this.finishRound();
+      if (target.counterTimer > 0) {
+        soundEngine.playDomainCounter('simple');
+        this.spawnCallout(target.x, target.y - 185, `${target.spec.domainCounterName.toUpperCase()} · HELD`, '#bae6fd', 24);
+        continue;
       }
-      return;
-    }
 
-    soundEngine.playUnlimitedVoidKo();
-    this.voidKoFlashTimer = 0.65;
-    this.shakeIntensity = 34;
-    target.hp = 0;
-    target.state = 'ko';
-    this.spawnCallout(target.x, target.y - 190, 'UNLIMITED VOID · INSTANT KO', '#e0f2fe', 30);
-    this.finishRound();
+      if (!playedVoid) {
+        playedVoid = true;
+        soundEngine.playUnlimitedVoidKo();
+        this.voidKoFlashTimer = 0.55;
+        this.shakeIntensity = 34;
+      }
+
+      if (target.id === 'sukuna') {
+        target.hp = Math.max(0, target.hp - 820);
+        target.state = 'hurt';
+        target.stateTimer = 0;
+        target.stateDuration = 0.9;
+        this.spawnCallout(target.x, target.y - 190, 'UNLIMITED VOID · -820!', '#e0f2fe', 30);
+        if (target.hp <= 0) {
+          soundEngine.playKo();
+          target.state = 'ko';
+        }
+        continue;
+      }
+
+      target.hp = 0;
+      target.state = 'ko';
+      this.spawnCallout(target.x, target.y - 190, 'UNLIMITED VOID · INSTANT KO', '#e0f2fe', 30);
+    }
+    if (this.p1.hp <= 0 || this.getLivingEnemies().length === 0) {
+      this.finishRound();
+    }
   }
 
   private updateDomain(dt: number): void {
@@ -2904,7 +3367,8 @@ export class FightingGameEngine {
 
     if (this.domain.owner !== 'clash' && this.domain.tickCooldown <= 0) {
       const attacker = this.domain.owner === 'p1' ? this.p1 : this.p2;
-      const target = this.domain.owner === 'p1' ? this.p2 : this.p1;
+      const targets = this.domain.owner === 'p1' ? this.getLivingEnemies() : [this.p1];
+      const primary = targets[0] ?? this.p2;
 
       if (this.domain.fighterId === 'sukuna') {
         this.domain.tickCooldown = 0.2;
@@ -2920,21 +3384,27 @@ export class FightingGameEngine {
           );
         }
         soundEngine.playSukunaSlash('shrine');
-        const shredDmg = target.counterTimer > 0 ? 48 : target.id === 'gojo' ? 115 : 220;
-        this.applyHit(attacker, target, shredDmg, (Math.random() - 0.5) * 260, -60, true, false, 'domain', false, true);
-        if (target.counterTimer <= 0 && !target.mahoraga?.active) {
-          this.spawnBurst(target.x, target.y - 80, '#dc2626', 18, 360);
+        for (const target of targets) {
+          const shredDmg = target.counterTimer > 0 ? 48 : target.id === 'gojo' ? 115 : 220;
+          this.applyHit(attacker, target, shredDmg, (Math.random() - 0.5) * 260, -60, true, false, 'domain', false, true);
+          if (target.counterTimer <= 0 && !target.mahoraga?.active) {
+            this.spawnBurst(target.x, target.y - 80, '#dc2626', 14, 340);
+          }
         }
       } else if (this.domain.fighterId === 'gojo') {
         this.domain.tickCooldown = 0.6;
-        this.applyHit(attacker, target, 62, 0, 0, false, false, 'void', true);
-        this.spawnBurst(target.x, target.y - 80, '#bae6fd', 8, 190);
+        for (const target of targets) {
+          this.applyHit(attacker, target, 62, 0, 0, false, false, 'void', true);
+          this.spawnBurst(target.x, target.y - 80, '#bae6fd', 8, 190);
+        }
       } else if (this.domain.fighterId === 'yuji') {
         this.domain.tickCooldown = 0.55;
         this.blackFlashTimer = 0.08;
         soundEngine.playHit(true);
-        this.applyHit(attacker, target, 54, attacker.facing * 120, -40, false, false, 'domain', true);
-        this.spawnSlash(target.x, target.y - 76, Math.random() * Math.PI, 180, 9, '#000', '#ff1f40');
+        for (const target of targets) {
+          this.applyHit(attacker, target, 54, attacker.facing * 120, -40, false, false, 'domain', true);
+          this.spawnSlash(target.x, target.y - 76, Math.random() * Math.PI, 180, 9, '#000', '#ff1f40');
+        }
       } else if (this.domain.fighterId === 'megumi') {
         this.domain.tickCooldown = 0.62;
         this.spawnProjectile({
@@ -2942,7 +3412,7 @@ export class FightingGameEngine {
           fighterId: 'megumi',
           kind: 'shadow_wave',
           phenomenon: 'domain',
-          x: target.x - attacker.facing * 110,
+          x: primary.x - attacker.facing * 110,
           y: GROUND_Y - 36,
           vx: attacker.facing * 520,
           vy: 0,
@@ -2961,43 +3431,59 @@ export class FightingGameEngine {
       } else if (this.domain.fighterId === 'yuta') {
         this.domain.tickCooldown = 0.5;
         soundEngine.playSlash();
-        this.applyHit(attacker, target, 62, attacker.facing * 140, -40, false, false, 'domain', true);
-        this.spawnSlash(target.x, target.y - 80, Math.random() * Math.PI, 200, 9, '#a78bfa', '#fff');
+        for (const target of targets) {
+          this.applyHit(attacker, target, 62, attacker.facing * 140, -40, false, false, 'domain', true);
+          this.spawnSlash(target.x, target.y - 80, Math.random() * Math.PI, 200, 9, '#a78bfa', '#fff');
+        }
       } else if (this.domain.fighterId === 'nanami') {
         this.domain.tickCooldown = 0.55;
         soundEngine.playSukunaSlash('dismantle');
-        this.applyHit(attacker, target, 68, attacker.facing * 180, -60, true, false, 'domain', true);
+        for (const target of targets) {
+          this.applyHit(attacker, target, 68, attacker.facing * 180, -60, true, false, 'domain', true);
+        }
       } else if (this.domain.fighterId === 'toji') {
         this.domain.tickCooldown = 0.45;
         soundEngine.playDash();
-        this.applyHit(attacker, target, 64, attacker.facing * 200, -40, false, false, 'domain', true, true);
+        for (const target of targets) {
+          this.applyHit(attacker, target, 64, attacker.facing * 200, -40, false, false, 'domain', true, true);
+        }
       } else if (this.domain.fighterId === 'jogo') {
         this.domain.tickCooldown = 0.52;
         soundEngine.playDivineFlame();
-        this.applyHit(attacker, target, 66, 0, -90, true, false, 'domain', true);
-        this.spawnBurst(target.x, target.y - 70, '#f97316', 14, 260);
+        for (const target of targets) {
+          this.applyHit(attacker, target, 66, 0, -90, true, false, 'domain', true);
+          this.spawnBurst(target.x, target.y - 70, '#f97316', 14, 260);
+        }
       } else if (this.domain.fighterId === 'dabura') {
         this.domain.tickCooldown = 0.24;
         soundEngine.playLightLance();
-        this.applyHit(attacker, target, 104, attacker.facing * 200, -75, true, false, 'domain', true);
-        const ang = Math.random() * Math.PI;
-        this.spawnSlash(target.x, target.y - 84, ang, 310, 12, '#f59e0b', '#ffffff');
-        this.spawnSlash(target.x, target.y - 84, ang + Math.PI * 0.5, 290, 9, '#fef9c3', '#ffffff');
+        for (const target of targets) {
+          this.applyHit(attacker, target, 104, attacker.facing * 200, -75, true, false, 'domain', true);
+          const ang = Math.random() * Math.PI;
+          this.spawnSlash(target.x, target.y - 84, ang, 310, 12, '#f59e0b', '#ffffff');
+          this.spawnSlash(target.x, target.y - 84, ang + Math.PI * 0.5, 290, 9, '#fef9c3', '#ffffff');
+        }
       } else if (this.domain.fighterId === 'yorozu') {
         this.domain.tickCooldown = 0.52;
         soundEngine.playSlash();
-        this.applyHit(attacker, target, 68, attacker.facing * 140, -50, true, false, 'domain', true);
-        this.spawnBurst(target.x, target.y - 80, '#ec4899', 12, 240);
+        for (const target of targets) {
+          this.applyHit(attacker, target, 68, attacker.facing * 140, -50, true, false, 'domain', true);
+          this.spawnBurst(target.x, target.y - 80, '#ec4899', 12, 240);
+        }
       } else if (this.domain.fighterId === 'kenjaku') {
         this.domain.tickCooldown = 0.5;
         soundEngine.playHit(true);
-        this.applyHit(attacker, target, 72, 0, 120, true, false, 'domain', true);
-        this.spawnRing(target.x, target.y - 76, 48, '#6366f1');
+        for (const target of targets) {
+          this.applyHit(attacker, target, 72, 0, 120, true, false, 'domain', true);
+          this.spawnRing(target.x, target.y - 76, 48, '#6366f1');
+        }
       } else if (this.domain.fighterId === 'kashimo') {
         this.domain.tickCooldown = 0.44;
         soundEngine.playBlackFlash();
-        this.applyHit(attacker, target, 68, attacker.facing * 160, -60, true, false, 'domain', true);
-        this.spawnSlash(target.x, target.y - 82, -Math.PI * 0.5, 280, 10, '#06b6d4', '#ffffff');
+        for (const target of targets) {
+          this.applyHit(attacker, target, 68, attacker.facing * 160, -60, true, false, 'domain', true);
+          this.spawnSlash(target.x, target.y - 82, -Math.PI * 0.5, 280, 10, '#06b6d4', '#ffffff');
+        }
       } else if (this.domain.fighterId === 'hakari') {
         this.domain.tickCooldown = 0.5;
         soundEngine.playUiSelect();
@@ -3194,76 +3680,84 @@ export class FightingGameEngine {
       }
 
       const attacker = p.owner === 'p1' ? this.p1 : this.p2;
-      const target = p.owner === 'p1' ? this.p2 : this.p1;
+      const targets = p.owner === 'p1' ? this.getLivingEnemies() : [this.p1];
 
-      if (p.pullStrength && !target.spec.superArmor) {
-        const dx = p.x - target.x;
-        const dist = Math.abs(dx);
-        if (dist < 340 && dist > 16) {
-          target.vx += Math.sign(dx) * p.pullStrength * dt * 2.2;
-        }
-      }
+      let stoppedByInfinity = false;
+      for (let ti = 0; ti < targets.length; ti++) {
+        const target = targets[ti];
+        const targetKey = p.owner === 'p1' ? `e_${ti}_${target.id}` : 'p1';
 
-      // Gojo's 24/7 Infinity freezes non-amplified projectiles mid-air!
-      const distX = Math.abs(p.x - target.x);
-      const distY = Math.abs(p.y - (target.y - 76));
-      if (
-        target.id === 'gojo' &&
-        p.phenomenon !== 'domain' &&
-        p.phenomenon !== 'void' &&
-        !p.bypassInfinity &&
-        attacker.domainAmpTimer <= 0 &&
-        distX < p.radius + 78 &&
-        distY < Math.max(p.radius, p.height * 0.5) + 64
-      ) {
-        p.vx *= 0.1;
-        p.vy *= 0.1;
-        p.life = Math.min(p.life, 0.08);
-        if (!p.hitTargets.has('infinity_stop')) {
-          p.hitTargets.add('infinity_stop');
-          target.infinityFlashTimer = 0.28;
-          soundEngine.playInfinityStop();
-          this.spawnRing(p.x, p.y, 32, '#38bdf8');
-          this.spawnCallout(target.x, target.y - 172, 'INFINITY · STOPPED', '#bae6fd', 18);
-        }
-        continue;
-      }
-
-      if (!p.hitTargets.has(target.side) && distX < p.radius + 32 && distY < Math.max(p.radius, p.height * 0.5) + 46) {
-        p.hitTargets.add(target.side);
-        this.applyHit(
-          attacker,
-          target,
-          p.damage,
-          p.knockbackX,
-          p.knockbackY,
-          p.damage >= 115,
-          p.kind === 'fuga' || p.kind === 'stolen_purple',
-          p.phenomenon,
-          false,
-          Boolean(p.bypassInfinity),
-        );
-        if (p.kind === 'fuga') {
-          this.spawnRing(target.x, target.y - 80, 68, '#fb923c');
-          this.spawnBurst(target.x, target.y - 80, '#fb923c', 28, 490);
-        }
-      }
-
-      // Direct hit against Mahoraga damages Mahoraga directly & spins the wheel (can destroy Mahoraga before its user!)
-      if (target.mahoraga?.active && !p.hitTargets.has(`${target.side}_maho`)) {
-        const mdx = Math.abs(p.x - target.mahoraga.x);
-        const mdy = Math.abs(p.y - (target.mahoraga.y - 115));
-        if (mdx < p.radius + 54 && mdy < Math.max(p.radius, p.height * 0.5) + 115) {
-          p.hitTargets.add(`${target.side}_maho`);
-          // Avoid double-spinning if the same projectile already hit the user this frame
-          const alreadyHitUser = p.hitTargets.has(target.side);
-          if (!alreadyHitUser) {
-            const mult = this.adaptMahoragaTo(target.mahoraga, p.phenomenon);
-            const mahoDirectDmg = Math.round(p.damage * mult);
-            this.spawnCallout(target.mahoraga.x, target.mahoraga.y - 245, `-${mahoDirectDmg}`, '#fef08a', 21);
-            this.damageMahoraga(target, mahoDirectDmg, p.x, p.y);
+        if (p.pullStrength && !target.spec.superArmor) {
+          const dx = p.x - target.x;
+          const dist = Math.abs(dx);
+          if (dist < 340 && dist > 16) {
+            target.vx += Math.sign(dx) * p.pullStrength * dt * 2.2;
           }
         }
+
+        // Gojo's 24/7 Infinity freezes non-amplified projectiles mid-air!
+        const distX = Math.abs(p.x - target.x);
+        const distY = Math.abs(p.y - (target.y - 76));
+        if (
+          target.id === 'gojo' &&
+          p.phenomenon !== 'domain' &&
+          p.phenomenon !== 'void' &&
+          !p.bypassInfinity &&
+          attacker.domainAmpTimer <= 0 &&
+          distX < p.radius + 78 &&
+          distY < Math.max(p.radius, p.height * 0.5) + 64
+        ) {
+          p.vx *= 0.1;
+          p.vy *= 0.1;
+          p.life = Math.min(p.life, 0.08);
+          if (!p.hitTargets.has(`inf_${targetKey}`)) {
+            p.hitTargets.add(`inf_${targetKey}`);
+            target.infinityFlashTimer = 0.28;
+            soundEngine.playInfinityStop();
+            this.spawnRing(p.x, p.y, 32, '#38bdf8');
+            this.spawnCallout(target.x, target.y - 172, 'INFINITY · STOPPED', '#bae6fd', 18);
+          }
+          stoppedByInfinity = true;
+          break;
+        }
+
+        if (!p.hitTargets.has(targetKey) && distX < p.radius + 32 && distY < Math.max(p.radius, p.height * 0.5) + 46) {
+          p.hitTargets.add(targetKey);
+          this.applyHit(
+            attacker,
+            target,
+            p.damage,
+            p.knockbackX,
+            p.knockbackY,
+            p.damage >= 115,
+            p.kind === 'fuga' || p.kind === 'stolen_purple',
+            p.phenomenon,
+            false,
+            Boolean(p.bypassInfinity),
+          );
+          if (p.kind === 'fuga') {
+            this.spawnRing(target.x, target.y - 80, 68, '#fb923c');
+            this.spawnBurst(target.x, target.y - 80, '#fb923c', 28, 490);
+          }
+        }
+
+        // Direct hit against Mahoraga damages Mahoraga directly & spins the wheel
+        if (target.mahoraga?.active && !p.hitTargets.has(`${targetKey}_maho`)) {
+          const mdx = Math.abs(p.x - target.mahoraga.x);
+          const mdy = Math.abs(p.y - (target.mahoraga.y - 115));
+          if (mdx < p.radius + 54 && mdy < Math.max(p.radius, p.height * 0.5) + 115) {
+            p.hitTargets.add(`${targetKey}_maho`);
+            if (!p.hitTargets.has(targetKey)) {
+              const mult = this.adaptMahoragaTo(target.mahoraga, p.phenomenon);
+              const mahoDirectDmg = Math.round(p.damage * mult);
+              this.spawnCallout(target.mahoraga.x, target.mahoraga.y - 245, `-${mahoDirectDmg}`, '#fef08a', 21);
+              this.damageMahoraga(target, mahoDirectDmg, p.x, p.y);
+            }
+          }
+        }
+      }
+      if (stoppedByInfinity) {
+        continue;
       }
 
       if (p.kind === 'purple' || p.kind === 'stolen_purple' || p.kind === 'fuga' || p.kind === 'red') {
@@ -3314,14 +3808,21 @@ export class FightingGameEngine {
   }
 
   private resolvePushbox(): void {
-    const minDist = 64;
-    const dx = this.p2.x - this.p1.x;
-    const dy = Math.abs(this.p2.y - this.p1.y);
-    if (dy < 110 && Math.abs(dx) < minDist) {
-      const push = (minDist - Math.abs(dx)) * 0.5;
-      const sign = dx === 0 ? 1 : Math.sign(dx);
-      this.p1.x = Math.max(WALL_PAD, Math.min(STAGE_WIDTH - WALL_PAD, this.p1.x - sign * push));
-      this.p2.x = Math.max(WALL_PAD, Math.min(STAGE_WIDTH - WALL_PAD, this.p2.x + sign * push));
+    const fighters = [this.p1, ...this.getLivingEnemies()];
+    for (let i = 0; i < fighters.length; i++) {
+      for (let j = i + 1; j < fighters.length; j++) {
+        const a = fighters[i];
+        const b = fighters[j];
+        const minDist = a.side === b.side ? 76 : 64;
+        const dx = b.x - a.x;
+        const dy = Math.abs(b.y - a.y);
+        if (dy < 110 && Math.abs(dx) < minDist) {
+          const push = (minDist - Math.abs(dx)) * 0.5;
+          const sign = dx === 0 ? 1 : Math.sign(dx);
+          a.x = Math.max(WALL_PAD, Math.min(STAGE_WIDTH - WALL_PAD, a.x - sign * push));
+          b.x = Math.max(WALL_PAD, Math.min(STAGE_WIDTH - WALL_PAD, b.x + sign * push));
+        }
+      }
     }
   }
 
@@ -3333,33 +3834,52 @@ export class FightingGameEngine {
     this.phase = 'round_over';
     this.phaseTimer = 2.05;
 
-    if (this.p1.hp >= this.p2.hp) {
+    const livingEnemies = this.getLivingEnemies();
+    const totalEnemyHp = livingEnemies.reduce((sum, e) => sum + e.hp, 0);
+    const p1Won = this.isSquadMode()
+      ? livingEnemies.length === 0 || (this.p1.hp > 0 && this.p1.hp >= totalEnemyHp)
+      : this.p1.hp >= this.p2.hp;
+
+    if (p1Won) {
       this.p1.roundsWon += 1;
       this.p1.state = 'victory';
-      this.p2.state = 'ko';
+      for (const e of this.getEnemies()) e.state = 'ko';
       this.announcement =
         this.p1.id === 'sukuna'
           ? 'SUPREME VICTORY'
+          : this.isSquadMode()
+          ? 'SQUAD WIPED'
           : this.p1.id === 'gojo' && this.p2.id === 'sukuna'
           ? 'THE HONORED ONE'
           : 'K.O.';
       this.announcementSub = `${this.p1.spec.name.toUpperCase()} WINS ROUND ${this.round}`;
     } else {
       this.p2.roundsWon += 1;
-      this.p2.state = 'victory';
+      for (const e of livingEnemies) e.state = 'victory';
       this.p1.state = 'ko';
       this.announcement =
         this.p2.id === 'gojo' && this.p1.id === 'sukuna' ? 'THE HONORED ONE' : 'K.O.';
-      this.announcementSub = `${this.p2.spec.name.toUpperCase()} WINS ROUND ${this.round}`;
+      this.announcementSub = this.isSquadMode()
+        ? `ENEMY SQUAD WINS ROUND ${this.round}`
+        : `${this.p2.spec.name.toUpperCase()} WINS ROUND ${this.round}`;
     }
     this.emitHud();
   }
 
   private updateCamera(dt: number): void {
-    const midX = (this.p1.x + this.p2.x) * 0.5;
+    const active = [this.p1, ...this.getLivingEnemies()];
+    let minX = active[0].x;
+    let maxX = active[0].x;
+    for (let i = 1; i < active.length; i++) {
+      if (active[i].x < minX) minX = active[i].x;
+      if (active[i].x > maxX) maxX = active[i].x;
+    }
+    const midX = (minX + maxX) * 0.5;
     const targetX = Math.max(STAGE_WIDTH * 0.42, Math.min(STAGE_WIDTH * 0.58, midX));
-    const sep = Math.abs(this.p1.x - this.p2.x);
-    const targetZoom = Math.max(1, Math.min(1.12, 1.18 - sep / 2400));
+    const sep = maxX - minX;
+    const targetZoom = this.isSquadMode()
+      ? Math.max(0.92, Math.min(1.06, 1.12 - sep / 2100))
+      : Math.max(1, Math.min(1.12, 1.18 - sep / 2400));
 
     this.cameraX += (targetX - this.cameraX) * Math.min(1, dt * 6);
     this.cameraZoom += (targetZoom - this.cameraZoom) * Math.min(1, dt * 4);
@@ -3482,11 +4002,110 @@ export class FightingGameEngine {
       stolenTechnique: f.stolen?.name ?? null,
       stolenReady: Boolean(f.stolen && f.stolen.cooldown <= 0),
       stolenCooldown: f.stolen?.cooldown ?? 0,
+      worldCutReady: f.id === 'sukuna' && !f.worldCutUsed && f.hp > 0 && f.hp <= f.spec.maxHp * 0.34,
+      worldCutUsed: f.worldCutUsed,
+      fugaReady:
+        f.id === 'sukuna' &&
+        Boolean(this.domain) &&
+        this.domain?.owner === f.side &&
+        this.domain?.fighterId === 'sukuna' &&
+        f.ce >= f.spec.specialCost,
     };
   }
 
+  private triggerFugaApocalypse(f: FighterEntity, opp: FighterEntity): void {
+    if (f.id !== 'sukuna' || this.fugaApocalypse) return;
+    const inOwnDomain =
+      Boolean(this.domain) &&
+      this.domain?.owner === f.side &&
+      this.domain?.fighterId === 'sukuna';
+    if (!inOwnDomain) {
+      this.spawnCallout(f.x, f.y - 205, 'FUGA REQUIRES MALEVOLENT SHRINE [R]', '#fb923c', 20);
+      return;
+    }
+
+    f.state = 'special';
+    f.stateTimer = 0;
+    f.stateDuration = 2.55;
+    f.vx = 0;
+    f.vy = 0;
+    f.facing = opp.x >= f.x ? 1 : -1;
+    f.invulnTimer = 2.6;
+
+    this.fugaApocalypse = {
+      owner: f.side,
+      originX: f.x + f.facing * 56,
+      originY: f.y - 120,
+      blastX: STAGE_WIDTH * 0.5,
+      blastY: GROUND_Y - 120,
+      timer: 2.55,
+      duration: 2.55,
+      detonated: false,
+      firePillars: [],
+      debris: [],
+    };
+    soundEngine.playFugaCharge();
+    this.spawnRing(f.x + f.facing * 56, f.y - 120, 64, '#f97316');
+    this.spawnCallout(f.x, f.y - 235, '開 · FUGA — FURNACE', '#fef08a', 30);
+    this.emitHud();
+  }
+
+  private triggerWorldCuttingSlash(f: FighterEntity, opp: FighterEntity): void {
+    if (f.id !== 'sukuna' || this.worldCut) return;
+    if (f.worldCutUsed) {
+      this.spawnCallout(f.x, f.y - 205, 'WORLD CUT ALREADY SPENT', '#94a3b8', 18);
+      return;
+    }
+    if (f.hp > f.spec.maxHp * 0.34) {
+      const threshold = Math.round(f.spec.maxHp * 0.34);
+      this.spawnCallout(f.x, f.y - 205, `NEEDS LOW HP (≤ ${threshold})`, '#fca5a5', 19);
+      return;
+    }
+
+    f.worldCutUsed = true;
+    f.state = 'world_cut';
+    f.stateTimer = 0;
+    f.stateDuration = 2.25;
+    f.vx = 0;
+    f.vy = 0;
+    f.facing = opp.x >= f.x ? 1 : -1;
+    f.invulnTimer = 2.4;
+
+    const angle = f.facing === 1 ? -0.24 : Math.PI + 0.24;
+    this.worldCut = {
+      owner: f.side,
+      targetSide: opp.side,
+      originX: f.x + f.facing * 52,
+      originY: f.y - 122,
+      targetX: opp.x,
+      targetY: opp.y - 84,
+      angle,
+      timer: 2.25,
+      duration: 2.25,
+      severed: false,
+      shards: [],
+    };
+    soundEngine.playWorldCutChant();
+    this.spawnRing(f.x, f.y - 110, 72, '#ef4444');
+    this.spawnCallout(f.x, f.y - 235, 'DISMANTLE · THAT CUTS THE WORLD', '#ffffff', 28);
+    this.emitHud();
+  }
+
   private emitHud(): void {
+    const hpScale = this.getEnemyHpScale();
+    const squadEnemies = this.isSquadMode()
+      ? this.getEnemies().map((e) => ({
+          id: e.id,
+          name: e.spec.name,
+          hp: Math.max(0, Math.ceil(e.hp)),
+          maxHp: Math.round(e.spec.maxHp * hpScale),
+          alive: e.hp > 0,
+          primaryColor: e.spec.primaryColor,
+        }))
+      : [];
+
     this.onHudUpdate({
+      mode: this.mode,
       phase: this.domainCollapse
         ? 'domain_collapse'
         : this.domain && this.domain.cutinTimer > 0
@@ -3498,6 +4117,7 @@ export class FightingGameEngine {
       announcementSub: this.announcementSub,
       p1: this.buildFighterHud(this.p1),
       p2: this.buildFighterHud(this.p2),
+      squadEnemies,
       activeDomainOwner: this.domain ? this.domain.owner : null,
       activeDomainName: this.domain ? FIGHTERS[this.domain.fighterId].domainName : '',
       winnerSide: this.winnerSide,
@@ -3528,6 +4148,7 @@ export class FightingGameEngine {
       voidKoFlashTimer: this.voidKoFlashTimer,
       p1: this.p1,
       p2: this.p2,
+      extraEnemies: this.extraEnemies,
       projectiles: this.projectiles,
       slashes: this.slashes,
       stealBeams: this.stealBeams,
@@ -3535,6 +4156,9 @@ export class FightingGameEngine {
       callouts: this.callouts,
       domain: this.domain,
       domainCollapse: this.domainCollapse,
+      worldCut: this.worldCut,
+      fugaApocalypse: this.fugaApocalypse,
+      arenaInfernoTimer: this.arenaInfernoTimer,
     });
   }
 }

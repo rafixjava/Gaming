@@ -28,11 +28,13 @@ import {
 } from './lib/firebase';
 
 const INITIAL_HUD: HudSnapshot = {
+  mode: 'cpu',
   phase: 'intro',
   round: 1,
   timerSec: 99,
   announcement: 'ROUND 1',
   announcementSub: '',
+  squadEnemies: [],
   p1: {
     id: 'gojo',
     name: 'Satoru Gojo',
@@ -64,6 +66,9 @@ const INITIAL_HUD: HudSnapshot = {
     stolenTechnique: null,
     stolenReady: false,
     stolenCooldown: 0,
+    worldCutReady: false,
+    worldCutUsed: false,
+    fugaReady: false,
   },
   p2: {
     id: 'yuji',
@@ -96,6 +101,9 @@ const INITIAL_HUD: HudSnapshot = {
     stolenTechnique: null,
     stolenReady: false,
     stolenCooldown: 0,
+    worldCutReady: false,
+    worldCutUsed: false,
+    fugaReady: false,
   },
   activeDomainOwner: null,
   activeDomainName: '',
@@ -110,6 +118,7 @@ function GameShell() {
   const [difficulty, setDifficulty] = useState<CpuDifficulty>('grade1');
   const [p1Id, setP1Id] = useState<FighterId>('gojo');
   const [p2Id, setP2Id] = useState<FighterId>('yuji');
+  const [squadIds, setSquadIds] = useState<FighterId[]>(['gojo', 'yuji', 'megumi']);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
 
   const [user, setUser] = useState<User | null>(null);
@@ -195,7 +204,7 @@ function GameShell() {
     if (currentUser && summary.p2Fighter !== 'sukuna') {
       try {
         await saveMatchRecord(currentUser, {
-          mode: summary.mode,
+          mode: summary.mode === 'local' ? 'local' : 'cpu',
           p1Fighter: summary.p1Fighter,
           p2Fighter: summary.p2Fighter as Exclude<FighterId, 'sukuna'>,
           winnerSide: summary.winnerSide,
@@ -236,7 +245,8 @@ function GameShell() {
     const safeP1: FighterId =
       p1Id === 'sukuna' && !ownerVerifiedRef.current ? 'gojo' : p1Id;
     const safeP2: FighterId = p2Id === 'sukuna' ? 'gojo' : p2Id;
-    engine.startMatch(mode, safeP1, safeP2, difficulty);
+    const safeSquad: FighterId[] = squadIds.map((id) => (id === 'sukuna' ? 'gojo' : id));
+    engine.startMatch(mode, safeP1, safeP2, difficulty, safeSquad);
 
     return () => {
       window.removeEventListener('resize', updateSize);
@@ -274,9 +284,10 @@ function GameShell() {
     soundEngine.playUiSelect();
     const safeP1: FighterId = p1Id === 'sukuna' && !ownerVerified ? 'gojo' : p1Id;
     const safeP2: FighterId = p2Id === 'sukuna' ? 'gojo' : p2Id;
+    const safeSquad: FighterId[] = squadIds.map((id) => (id === 'sukuna' ? 'gojo' : id));
     setLastMatch(null);
     setScreen('playing');
-    engineRef.current?.startMatch(mode, safeP1, safeP2, difficulty);
+    engineRef.current?.startMatch(mode, safeP1, safeP2, difficulty, safeSquad);
   };
 
   if (screen === 'title') {
@@ -307,6 +318,7 @@ function GameShell() {
         setDifficulty={setDifficulty}
         p1Id={p1Id}
         p2Id={p2Id}
+        squadIds={squadIds}
         onSelectP1={(id) => {
           if (id === 'sukuna' && !ownerVerified) return;
           setP1Id(id);
@@ -314,6 +326,14 @@ function GameShell() {
         onSelectP2={(id) => {
           if (id === 'sukuna') return;
           setP2Id(id);
+        }}
+        onSelectSquadSlot={(slotIndex, id) => {
+          if (id === 'sukuna') return;
+          setSquadIds((prev) => {
+            const next = [...prev];
+            next[slotIndex] = id;
+            return next;
+          });
         }}
         onStartFight={() => {
           soundEngine.unlock();
@@ -382,7 +402,7 @@ function GameShell() {
             <div className="mt-5 pt-4 border-t border-slate-800 text-left text-[11px] font-mono text-slate-400 space-y-1">
               <div className="text-slate-200 font-semibold">P1 Controls</div>
               <div>WASD Move/Jump/Block · F/G/H H2H/Heavy/Special</div>
-              <div>T Red (Gojo) / Steal (Sukuna) · Y Mahoraga (Sukuna)</div>
+              <div>T Red (Gojo) / Steal (Sukuna) · Y Mahoraga · H Fuga (In Domain)</div>
               <div>Q Counter · C Amp · R Domain · Shift Dash</div>
               <div className="text-slate-200 font-semibold pt-2">P2 Controls</div>
               <div>Arrows Move · J/K/L Attacks · N Red (Gojo) · U Counter · M Amp · I Domain</div>
@@ -408,7 +428,13 @@ function GameShell() {
             )}
 
             <h2 className="font-display text-3xl font-bold text-white mb-1">
-              {winnerSpec ? `${winnerSpec.name} Wins` : 'Draw'}
+              {lastMatch.mode === 'duo' || lastMatch.mode === 'squad'
+                ? lastMatch.winnerSide === 'p1'
+                  ? `${FIGHTERS[lastMatch.p1Fighter].name} Cleared the Squad`
+                  : 'Enemy Squad Wins'
+                : winnerSpec
+                ? `${winnerSpec.name} Wins`
+                : 'Draw'}
             </h2>
             <p className="text-xs text-slate-400 font-mono tabular-nums mb-6">
               Score {lastMatch.p1Rounds}–{lastMatch.p2Rounds} · {lastMatch.durationSec}s · {lastMatch.domainsCast} Domain{lastMatch.domainsCast === 1 ? '' : 's'}
