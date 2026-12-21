@@ -1,0 +1,119 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default-deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Strict owner verification for Ryomen Sukuna exclusive access
+    function isVerifiedOwner() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'fatimrafidhaka@gmail.com';
+    }
+
+    function isValidOwnerVault(data, uid) {
+      return data.keys().hasAll(['ownerUid', 'role', 'unlockedAt'])
+        && data.keys().hasOnly(['ownerUid', 'role', 'unlockedAt'])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == uid
+        && data.ownerUid == request.auth.uid
+        && data.role == 'king_of_curses_owner'
+        && data.unlockedAt == request.time;
+    }
+
+    function isValidMatchRecord(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'mode',
+          'p1Fighter',
+          'p2Fighter',
+          'winnerSide',
+          'winnerFighter',
+          'p1Rounds',
+          'p2Rounds',
+          'durationSec',
+          'domainsCast',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'mode',
+          'p1Fighter',
+          'p2Fighter',
+          'winnerSide',
+          'winnerFighter',
+          'p1Rounds',
+          'p2Rounds',
+          'durationSec',
+          'domainsCast',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.mode in ['local', 'cpu']
+        && data.p1Fighter in ['gojo', 'yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
+        && data.p2Fighter in ['gojo', 'yuji', 'megumi', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
+        && data.winnerSide in ['p1', 'p2', 'draw']
+        && data.winnerFighter in ['gojo', 'yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari', 'draw']
+        && (
+          (data.p1Fighter != 'sukuna' && data.winnerFighter != 'sukuna')
+          || isVerifiedOwner()
+        )
+        && data.p1Rounds is number && data.p1Rounds >= 0 && data.p1Rounds <= 2
+        && data.p2Rounds is number && data.p2Rounds >= 0 && data.p2Rounds <= 2
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 3600
+        && data.domainsCast is number && data.domainsCast >= 0 && data.domainsCast <= 100
+        && data.createdAt == request.time;
+    }
+
+    // Owner Access Vault: ONLY verified fatimrafidhaka@gmail.com can read or create
+    match /ownerAccess/{uid} {
+      allow get: if isVerifiedOwner()
+        && isValidId(uid)
+        && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isVerifiedOwner()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidOwnerVault(incoming(), uid);
+      allow update, delete: if false;
+    }
+
+    // Match History: strictly scoped to the authenticated owner of each document
+    match /matches/{matchId} {
+      allow get: if isSignedIn()
+        && isValidId(matchId)
+        && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatchRecord(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

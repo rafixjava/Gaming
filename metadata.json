@@ -1,0 +1,6 @@
+{
+  "name": "Cursed Duel",
+  "description": "A fast-paced Jujutsu Kaisen 1v1 fighting game with cursed energy combos, signature techniques, domain expansions, and owner-locked Ryomen Sukuna.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

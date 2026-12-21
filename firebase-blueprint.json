@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "OwnerVault": {
+      "title": "Owner Access Vault",
+      "description": "Cryptographically gated owner verification document that proves the signed-in Google account is allowed to unseal Ryomen Sukuna.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the verified owner."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["king_of_curses_owner"],
+          "description": "Fixed owner role identifier."
+        },
+        "unlockedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when owner access was verified."
+        }
+      },
+      "required": ["ownerUid", "role", "unlockedAt"]
+    },
+    "MatchRecord": {
+      "title": "1v1 Match Record",
+      "description": "Completed 1v1 duel summary saved by an authenticated player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user recording this match."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["local", "cpu"],
+          "description": "Game mode played."
+        },
+        "p1Fighter": {
+          "type": "string",
+          "enum": ["gojo", "yuji", "megumi", "sukuna", "yuta", "nanami", "toji", "jogo"],
+          "description": "Fighter selected by Player 1."
+        },
+        "p2Fighter": {
+          "type": "string",
+          "enum": ["gojo", "yuji", "megumi", "yuta", "nanami", "toji", "jogo"],
+          "description": "Fighter selected by Player 2 or CPU."
+        },
+        "winnerSide": {
+          "type": "string",
+          "enum": ["p1", "p2", "draw"],
+          "description": "Side that won the match."
+        },
+        "winnerFighter": {
+          "type": "string",
+          "enum": ["gojo", "yuji", "megumi", "sukuna", "yuta", "nanami", "toji", "jogo", "draw"],
+          "description": "Fighter that won the match."
+        },
+        "p1Rounds": {
+          "type": "number",
+          "description": "Rounds won by Player 1 (0-2)."
+        },
+        "p2Rounds": {
+          "type": "number",
+          "description": "Rounds won by Player 2 (0-2)."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Total match duration in seconds."
+        },
+        "domainsCast": {
+          "type": "number",
+          "description": "Number of Domain Expansions cast in the match."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "mode",
+        "p1Fighter",
+        "p2Fighter",
+        "winnerSide",
+        "winnerFighter",
+        "p1Rounds",
+        "p2Rounds",
+        "durationSec",
+        "domainsCast",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/ownerAccess/{uid}": {
+      "schema": { "$ref": "#/entities/OwnerVault" },
+      "description": "Owner-only verification record strictly restricted to fatimrafidhaka@gmail.com with verified email."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "User-owned 1v1 match history documents. Only the verified owner can record Sukuna matches."
+    }
+  }
+}
