@@ -635,6 +635,83 @@ class SoundEngine {
     this.playNoiseSweep(1.2, 950, 180, 0.7, 0.28, 'bandpass');
   }
 
+  public playShadowDive(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.36);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.42);
+    this.playNoiseSweep(0.32, 720, 140, 0.9, 0.2, 'bandpass');
+  }
+
+  public playRabbitSwarm(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 5; i++) {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(280 + i * 75 + Math.random() * 60, t);
+      osc.frequency.exponentialRampToValueAtTime(620 + i * 80, t + 0.06);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    }
+    this.playNoiseSweep(0.45, 1600, 520, 0.8, 0.16, 'bandpass');
+  }
+
+  public playTelekinesisGrab(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [220, 330, 440].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq * 0.7, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.45, now + 0.34);
+      gain.gain.setValueAtTime(0.16 / (i + 1), now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    });
+    this.playNoiseSweep(0.32, 300, 1400, 1.5, 0.16, 'bandpass');
+  }
+
+  public playTelekinesisSlam(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const gain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.38);
+    gain.gain.setValueAtTime(0.42, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    sub.connect(gain);
+    gain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.44);
+    this.playNoiseSweep(0.36, 1800, 160, 0.5, 0.32, 'lowpass');
+  }
+
   public playDomainExpansion(isSukuna = false): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -782,6 +859,112 @@ class SoundEngine {
     // Shattering spacetime glass hiss
     this.playNoiseSweep(0.68, 7400, 180, 0.7, 0.34, 'bandpass');
     this.playNoiseSweep(0.92, 480, 42, 0.5, 0.3, 'lowpass');
+  }
+
+  public playUnlimitedPurpleCharge(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Dual opposing pitches (Lapse Blue & Reversal Red) spiraling into singularity
+    [180, 740].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(i === 0 ? 520 : 320, now + 1.85);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 1.45);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.95);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 2.0);
+    });
+    this.playNoiseSweep(1.85, 280, 3400, 1.4, 0.22, 'bandpass');
+  }
+
+  public playUnlimitedPurpleBlast(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(150, now);
+    sub.frequency.exponentialRampToValueAtTime(20, now + 1.5);
+    subGain.gain.setValueAtTime(0.48, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.65);
+
+    const chord = [110, 220, 329.6, 554.4];
+    chord.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f * 1.15, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.34, now + 1.35);
+      g.gain.setValueAtTime(0.13 / (idx * 0.35 + 1), now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.45);
+    });
+    this.playNoiseSweep(1.5, 4200, 110, 0.45, 0.42, 'lowpass');
+  }
+
+  public playAgitoSummon(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Thunderclap + deep bestial chimera roar
+    this.playNoiseSweep(0.45, 5800, 240, 1.5, 0.3, 'bandpass');
+    const roar = ctx.createOscillator();
+    const g = ctx.createGain();
+    roar.type = 'sawtooth';
+    roar.frequency.setValueAtTime(145, now + 0.04);
+    roar.frequency.exponentialRampToValueAtTime(52, now + 0.65);
+    g.gain.setValueAtTime(0.24, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    roar.connect(g);
+    g.connect(ctx.destination);
+    roar.start(now + 0.04);
+    roar.stop(now + 0.75);
+  }
+
+  public playRikaSummon(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Eerie high spectral shriek + deep cursed queen bass swell
+    this.playNoiseSweep(0.58, 3600, 620, 2.2, 0.24, 'bandpass');
+    const shriek = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    shriek.type = 'sawtooth';
+    shriek.frequency.setValueAtTime(640, now + 0.02);
+    shriek.frequency.exponentialRampToValueAtTime(1180, now + 0.2);
+    shriek.frequency.exponentialRampToValueAtTime(280, now + 0.72);
+    sGain.gain.setValueAtTime(0.08, now + 0.02);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    shriek.connect(sGain);
+    sGain.connect(ctx.destination);
+    shriek.start(now + 0.02);
+    shriek.stop(now + 0.78);
+
+    const bass = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    bass.type = 'triangle';
+    bass.frequency.setValueAtTime(115, now);
+    bass.frequency.exponentialRampToValueAtTime(38, now + 0.75);
+    bGain.gain.setValueAtTime(0.32, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+    bass.connect(bGain);
+    bGain.connect(ctx.destination);
+    bass.start(now);
+    bass.stop(now + 0.82);
   }
 }
 

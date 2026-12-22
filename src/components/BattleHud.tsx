@@ -69,15 +69,43 @@ export const BattleHud: React.FC<BattleHudProps> = ({
 
           {/* Unboxed status line for P1 */}
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 text-[11px] font-mono">
-            {hud.p1.infinityActive && (
-              <span className="text-sky-300 font-semibold">
-                ∞ Infinity ·{' '}
+            {hud.p1.id === 'gojo' && (
+              <span className="font-semibold">
+                {hud.p1.infinityActive ? (
+                  <span className="text-sky-300">∞ Infinity</span>
+                ) : (
+                  <span className="text-red-400 animate-pulse">
+                    Infinity OFF{hud.p1.infinityDisabledTimer > 0 ? ` ${hud.p1.infinityDisabledTimer.toFixed(1)}s` : ' · CLASH'}
+                  </span>
+                )}
+                {' · '}
                 {hud.p1.redCooldown > 0 ? (
                   <span className="text-slate-400">[T] Red {hud.p1.redCooldown.toFixed(1)}s</span>
                 ) : (
-                  <span className="text-red-300">[T] Red Ready</span>
+                  <span className="text-red-300">[T] Red</span>
+                )}
+                {' · '}
+                {hud.p1.telekinesisActive ? (
+                  <span className="text-cyan-200 animate-pulse">[V] SLAM!</span>
+                ) : hud.p1.telekinesisCooldown > 0 ? (
+                  <span className="text-slate-400">[V] TK {hud.p1.telekinesisCooldown.toFixed(1)}s</span>
+                ) : (
+                  <span className="text-cyan-300">[V] Telekinesis</span>
                 )}
               </span>
+            )}
+            {hud.p1.id === 'gojo' && hud.p1.unlimitedPurpleCharging && (
+              <span className="text-fuchsia-200 font-bold tracking-wider animate-pulse drop-shadow-[0_0_8px_rgba(192,132,252,0.95)]">
+                CHARGING HOLLOW PURPLE · VULNERABLE!
+              </span>
+            )}
+            {hud.p1.id === 'gojo' && hud.p1.unlimitedPurpleReady && !hud.p1.unlimitedPurpleCharging && (
+              <span className="text-fuchsia-300 font-bold tracking-wider animate-pulse drop-shadow-[0_0_8px_rgba(168,85,247,0.95)]">
+                [X] UNLIMITED HOLLOW PURPLE
+              </span>
+            )}
+            {hud.p1.id === 'gojo' && hud.p1.unlimitedPurpleUsed && !hud.p1.unlimitedPurpleCharging && (
+              <span className="text-slate-500">Hollow Purple Spent</span>
             )}
             {hud.p1.domainAmpActive && (
               <span className={hud.p1.id === 'sukuna' ? 'text-red-300 font-semibold' : 'text-amber-300 font-semibold'}>
@@ -105,6 +133,19 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                 [Y] Mahoraga (45 CE)
               </span>
             )}
+            {hud.p1.agitoActive && (
+              <span className="text-yellow-300 font-semibold">
+                Agito {hud.p1.agitoHp}/{hud.p1.agitoMaxHp}
+              </span>
+            )}
+            {hud.p1.agitoDestroyed && hud.p1.id === 'sukuna' && (
+              <span className="text-red-400 font-semibold">Agito Destroyed</span>
+            )}
+            {hud.p1.id === 'sukuna' && !hud.p1.agitoActive && !hud.p1.agitoDestroyed && (
+              <span className={hud.p1.ce >= 40 ? 'text-yellow-300 font-semibold' : 'text-slate-400'}>
+                [V] Agito (40 CE)
+              </span>
+            )}
             {hud.p1.id === 'sukuna' && (
               <span className={hud.p1.stolenReady ? 'text-rose-300 font-semibold' : 'text-slate-400'}>
                 {hud.p1.stolenTechnique
@@ -121,6 +162,61 @@ export const BattleHud: React.FC<BattleHudProps> = ({
             )}
             {hud.p1.id === 'sukuna' && hud.p1.worldCutUsed && (
               <span className="text-slate-500">World Cut Spent</span>
+            )}
+            {hud.p1.id === 'sukuna' && (
+              <span className={hud.p1.shadowHideActive ? 'text-purple-300 font-bold animate-pulse' : hud.p1.shadowCooldown > 0 ? 'text-slate-400' : 'text-emerald-300 font-semibold'}>
+                {hud.p1.shadowHideActive
+                  ? `[Z] IN SHADOW ${hud.p1.shadowHideTimer.toFixed(1)}s · IMMUNE · [Z] AMBUSH`
+                  : hud.p1.shadowCooldown > 0
+                  ? `[Z] Shadow ${hud.p1.shadowCooldown.toFixed(1)}s`
+                  : '[Z] Shadow Step (10s)'}
+              </span>
+            )}
+            {hud.p1.id === 'sukuna' && (
+              <span className={hud.p1.rabbitCooldown > 0 ? 'text-slate-400' : 'text-slate-200 font-semibold'}>
+                {hud.p1.rabbitCooldown > 0
+                  ? `[B] Rabbits ${hud.p1.rabbitCooldown.toFixed(1)}s`
+                  : '[B] Rabbit Escape'}
+              </span>
+            )}
+            {hud.p1.id === 'yuta' && (
+              <>
+                <span className={hud.p1.rikaActive ? 'text-purple-200 font-semibold' : hud.p1.rikaDestroyed ? 'text-red-400 font-semibold' : hud.p1.ce >= 35 ? 'text-purple-300 font-semibold' : 'text-slate-400'}>
+                  {hud.p1.rikaActive
+                    ? `Rika ${hud.p1.rikaHp}/${hud.p1.rikaMaxHp}`
+                    : hud.p1.rikaDestroyed
+                    ? 'Rika Dispersed'
+                    : '[V] Rika (35 CE)'}
+                </span>
+                <span className={hud.p1.stolenReady ? 'text-fuchsia-300 font-semibold' : 'text-slate-400'}>
+                  {hud.p1.stolenTechnique
+                    ? hud.p1.stolenReady
+                      ? `[T] Copy: ${hud.p1.stolenTechnique}`
+                      : `[T] ${hud.p1.stolenTechnique} · ${hud.p1.stolenCooldown.toFixed(1)}s`
+                    : '[T] Copy Technique'}
+                </span>
+                <span className={hud.p1.surpassedGojo ? 'text-white font-bold animate-pulse drop-shadow-[0_0_8px_rgba(192,132,252,0.95)]' : 'text-violet-300 font-semibold'}>
+                  {hud.p1.surpassedGojo ? '★ SURPASSED GOJO' : `Potential ${hud.p1.potentialPct}%`}
+                </span>
+              </>
+            )}
+            {hud.p1.blackFlashCount > 0 && (
+              <span className="text-rose-400 font-bold">BF ×{hud.p1.blackFlashCount}</span>
+            )}
+            {hud.p1.zoneTimer > 0 && (
+              <span className="text-red-300 font-bold animate-pulse">
+                ZONE {hud.p1.zoneTimer.toFixed(1)}s
+              </span>
+            )}
+            {hud.p1.rctSurgeTimer > 0 && (
+              <span className="text-emerald-300 font-semibold">
+                RCT+ {hud.p1.rctSurgeTimer.toFixed(1)}s
+              </span>
+            )}
+            {hud.p1.id === 'modulo_yuji' && (
+              <span className="text-red-300 font-semibold">
+                [T] Shrine: Dismantle · Apex Tier
+              </span>
             )}
             {hud.p1.id === 'sukuna' && hud.p1.fugaReady && (
               <span className="text-amber-300 font-bold tracking-wider animate-pulse drop-shadow-[0_0_8px_rgba(249,115,22,0.95)]">
@@ -271,15 +367,48 @@ export const BattleHud: React.FC<BattleHudProps> = ({
                 Domain Amp {hud.p2.domainAmpEfficiency}% · {hud.p2.domainAmpTimer.toFixed(1)}s
               </span>
             )}
-            {hud.p2.infinityActive && (
-              <span className="text-sky-300 font-semibold">
-                ∞ Infinity ·{' '}
+            {hud.p2.id === 'gojo' && (
+              <span className="font-semibold">
+                {hud.p2.infinityActive ? (
+                  <span className="text-sky-300">∞ Infinity</span>
+                ) : (
+                  <span className="text-red-400 animate-pulse">
+                    Infinity OFF{hud.p2.infinityDisabledTimer > 0 ? ` ${hud.p2.infinityDisabledTimer.toFixed(1)}s` : ' · CLASH'}
+                  </span>
+                )}
+                {' · '}
                 {hud.p2.redCooldown > 0 ? (
                   <span className="text-slate-400">[N] Red {hud.p2.redCooldown.toFixed(1)}s</span>
                 ) : (
                   <span className="text-red-300">[N] Red Ready</span>
                 )}
               </span>
+            )}
+            {hud.p2.id === 'gojo' && hud.p2.unlimitedPurpleCharging && (
+              <span className="text-fuchsia-200 font-bold animate-pulse">
+                CHARGING HOLLOW PURPLE!
+              </span>
+            )}
+            {hud.p2.id === 'yuta' && hud.p2.rikaActive && (
+              <span className="text-purple-200 font-semibold">
+                Rika {hud.p2.rikaHp}/{hud.p2.rikaMaxHp}
+              </span>
+            )}
+            {hud.p2.id === 'yuta' && hud.p2.surpassedGojo && (
+              <span className="text-white font-bold animate-pulse">★ SURPASSED GOJO</span>
+            )}
+            {hud.p2.rctSurgeTimer > 0 && (
+              <span className="text-emerald-300 font-semibold">
+                RCT+ {hud.p2.rctSurgeTimer.toFixed(1)}s
+              </span>
+            )}
+            {hud.p2.zoneTimer > 0 && (
+              <span className="text-red-300 font-bold animate-pulse">
+                ZONE {hud.p2.zoneTimer.toFixed(1)}s
+              </span>
+            )}
+            {hud.p2.blackFlashCount > 0 && (
+              <span className="text-rose-400 font-bold">BF ×{hud.p2.blackFlashCount}</span>
             )}
           </div>
         </div>
@@ -340,7 +469,16 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           </div>
           <div className="mt-1 text-[10px] font-mono text-slate-400">
             WASD · F/G/H Attack · Q Counter · C Amp · R Domain
-            {hud.p1.id === 'sukuna' ? ' · T Steal · Y Mahoraga · X World Cut (Low HP)' : hud.p1.id === 'gojo' ? ' · T Red' : ''} · Shift Dash
+            {hud.p1.id === 'sukuna'
+              ? ' · T Steal · Y Maho · V Agito · Z Shadow · B Rabbits · X World Cut'
+              : hud.p1.id === 'gojo'
+              ? ' · T Red · V TK · X Hollow Nuke'
+              : hud.p1.id === 'yuta'
+              ? ' · T Copy · V Rika'
+              : hud.p1.id === 'modulo_yuji'
+              ? ' · T Dismantle'
+              : ''}{' '}
+            · Shift Dash
           </div>
         </div>
 
@@ -363,7 +501,7 @@ export const BattleHud: React.FC<BattleHudProps> = ({
           </div>
           <div className="mt-1 text-[10px] font-mono text-slate-400">
             Arrows · J/K/L Attack · U Counter · M Amp · I Domain
-            {hud.p2.id === 'gojo' ? ' · N Red' : ''} · / Dash
+            {hud.p2.id === 'gojo' ? ' · N Red · , TK' : hud.p2.id === 'yuta' ? ' · N Copy · , Rika' : ''} · / Dash
           </div>
         </div>
       </div>

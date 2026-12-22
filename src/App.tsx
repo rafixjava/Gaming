@@ -69,6 +69,29 @@ const INITIAL_HUD: HudSnapshot = {
     worldCutReady: false,
     worldCutUsed: false,
     fugaReady: false,
+    shadowHideActive: false,
+    shadowHideTimer: 0,
+    shadowCooldown: 0,
+    rabbitCooldown: 0,
+    telekinesisCooldown: 0,
+    telekinesisActive: false,
+    infinityDisabledTimer: 0,
+    agitoActive: false,
+    agitoDestroyed: false,
+    agitoHp: 0,
+    agitoMaxHp: 0,
+    rikaActive: false,
+    rikaDestroyed: false,
+    rikaHp: 0,
+    rikaMaxHp: 0,
+    potentialPct: 0,
+    surpassedGojo: false,
+    blackFlashCount: 0,
+    zoneTimer: 0,
+    rctSurgeTimer: 0,
+    unlimitedPurpleReady: false,
+    unlimitedPurpleUsed: false,
+    unlimitedPurpleCharging: false,
   },
   p2: {
     id: 'yuji',
@@ -104,6 +127,29 @@ const INITIAL_HUD: HudSnapshot = {
     worldCutReady: false,
     worldCutUsed: false,
     fugaReady: false,
+    shadowHideActive: false,
+    shadowHideTimer: 0,
+    shadowCooldown: 0,
+    rabbitCooldown: 0,
+    telekinesisCooldown: 0,
+    telekinesisActive: false,
+    infinityDisabledTimer: 0,
+    agitoActive: false,
+    agitoDestroyed: false,
+    agitoHp: 0,
+    agitoMaxHp: 0,
+    rikaActive: false,
+    rikaDestroyed: false,
+    rikaHp: 0,
+    rikaMaxHp: 0,
+    potentialPct: 0,
+    surpassedGojo: false,
+    blackFlashCount: 0,
+    zoneTimer: 0,
+    rctSurgeTimer: 0,
+    unlimitedPurpleReady: false,
+    unlimitedPurpleUsed: false,
+    unlimitedPurpleCharging: false,
   },
   activeDomainOwner: null,
   activeDomainName: '',
@@ -402,10 +448,12 @@ function GameShell() {
             <div className="mt-5 pt-4 border-t border-slate-800 text-left text-[11px] font-mono text-slate-400 space-y-1">
               <div className="text-slate-200 font-semibold">P1 Controls</div>
               <div>WASD Move/Jump/Block · F/G/H H2H/Heavy/Special</div>
-              <div>T Red (Gojo) / Steal (Sukuna) · Y Mahoraga · H Fuga (In Domain)</div>
-              <div>Q Counter · C Amp · R Domain · Shift Dash</div>
+              <div>T Red (Gojo) / Steal (Sukuna) / Copy (Yuta) / Dismantle (Modulo Yuji)</div>
+              <div>V TK (Gojo) / Agito (Sukuna) / Rika (Yuta) · Y Maho · Z Shadow (10s) · B Rabbits</div>
+              <div>X World Cut (Sukuna) / Unlimited Hollow Purple (Gojo) · H Fuga (Domain)</div>
+              <div>Q Counter · C Amp · R Domain · Shift Dash · All fighters can proc Black Flash!</div>
               <div className="text-slate-200 font-semibold pt-2">P2 Controls</div>
-              <div>Arrows Move · J/K/L Attacks · N Red (Gojo) · U Counter · M Amp · I Domain</div>
+              <div>Arrows Move · J/K/L Attacks · N Red/Copy · , TK/Rika · U Counter · M Amp · I Domain</div>
             </div>
           </div>
         </div>

@@ -75,10 +75,10 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.mode in ['local', 'cpu']
-        && data.p1Fighter in ['gojo', 'yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
-        && data.p2Fighter in ['gojo', 'yuji', 'megumi', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
+        && data.p1Fighter in ['gojo', 'yuji', 'modulo_yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
+        && data.p2Fighter in ['gojo', 'yuji', 'modulo_yuji', 'megumi', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari']
         && data.winnerSide in ['p1', 'p2', 'draw']
-        && data.winnerFighter in ['gojo', 'yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari', 'draw']
+        && data.winnerFighter in ['gojo', 'yuji', 'modulo_yuji', 'megumi', 'sukuna', 'yuta', 'nanami', 'toji', 'jogo', 'dabura', 'yorozu', 'kenjaku', 'kashimo', 'hakari', 'draw']
         && (
           (data.p1Fighter != 'sukuna' && data.winnerFighter != 'sukuna')
           || isVerifiedOwner()

@@ -341,8 +341,8 @@ export const CharacterSelect: React.FC<CharacterSelectProps> = ({
           )}
         </div>
 
-        {/* Roster Grid (13 Fighters) */}
-        <div className="grid grid-cols-5 gap-2.5 mb-4">
+        {/* Roster Grid (14 Fighters) */}
+        <div className="grid grid-cols-7 gap-2 mb-4">
           {FIGHTER_ORDER.map((id) => {
             const f = FIGHTERS[id];
             const isLocked = f.ownerOnly && !ownerVerified;

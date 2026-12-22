@@ -21,6 +21,7 @@ const KANJI_GLYPH: Record<FighterId, string> = {
   kenjaku: '脳',
   kashimo: '雷',
   hakari: '賭',
+  modulo_yuji: '虎',
 };
 
 export const FighterPortrait: React.FC<FighterPortraitProps> = ({ id, className = '' }) => {

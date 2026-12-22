@@ -11,7 +11,8 @@ export type FighterId =
   | 'yorozu'
   | 'kenjaku'
   | 'kashimo'
-  | 'hakari';
+  | 'hakari'
+  | 'modulo_yuji';
 export type PublicFighterId = Exclude<FighterId, 'sukuna'>;
 export type GameMode = 'local' | 'cpu' | 'duo' | 'squad';
 export type CpuDifficulty = 'grade2' | 'grade1' | 'special';
@@ -117,19 +118,42 @@ export interface HudFighterSnapshot {
   domainAmpCooldown: number;
   domainAmpEfficiency: number;
   infinityActive: boolean;
+  infinityDisabledTimer: number;
   redCooldown: number;
   mahoragaActive: boolean;
   mahoragaDestroyed: boolean;
   mahoragaHp: number;
   mahoragaMaxHp: number;
   mahoragaAdaptations: string[];
+  agitoActive: boolean;
+  agitoDestroyed: boolean;
+  agitoHp: number;
+  agitoMaxHp: number;
+  rikaActive: boolean;
+  rikaDestroyed: boolean;
+  rikaHp: number;
+  rikaMaxHp: number;
+  potentialPct: number;
+  surpassedGojo: boolean;
+  blackFlashCount: number;
+  zoneTimer: number;
+  rctSurgeTimer: number;
   activeShadow: TenShadowName | null;
   stolenTechnique: string | null;
   stolenReady: boolean;
   stolenCooldown: number;
   worldCutReady: boolean;
   worldCutUsed: boolean;
+  unlimitedPurpleReady: boolean;
+  unlimitedPurpleUsed: boolean;
+  unlimitedPurpleCharging: boolean;
   fugaReady: boolean;
+  shadowHideActive: boolean;
+  shadowHideTimer: number;
+  shadowCooldown: number;
+  rabbitCooldown: number;
+  telekinesisCooldown: number;
+  telekinesisActive: boolean;
 }
 
 export interface SquadEnemyHud {
@@ -182,6 +206,54 @@ export interface MahoragaState {
   summonTimer: number;
 }
 
+export interface AgitoState {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  attackTimer: number;
+  attackCooldown: number;
+  comboStep: number;
+  state: 'summon' | 'idle' | 'rush' | 'claw' | 'lightning' | 'elephant' | 'ox' | 'toad' | 'rabbit' | 'hurt';
+  hitConfirmed: boolean;
+  hitFlashTimer: number;
+  healTickTimer: number;
+  summonTimer: number;
+}
+
+export interface RikaState {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  attackTimer: number;
+  attackCooldown: number;
+  comboStep: number;
+  state: 'summon' | 'idle' | 'rush' | 'claw' | 'slam' | 'beam' | 'bite' | 'hurt';
+  hitConfirmed: boolean;
+  hitFlashTimer: number;
+  summonTimer: number;
+}
+
+export interface UnlimitedPurpleState {
+  owner: 'p1' | 'p2';
+  originX: number;
+  originY: number;
+  timer: number;
+  duration: number;
+  chargeDuration: number;
+  detonated: boolean;
+  debris: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string }>;
+}
+
 export interface StolenTechniqueState {
   sourceFighter: FighterId;
   name: string;
@@ -199,7 +271,8 @@ export interface StolenTechniqueState {
     | 'perfect_sphere'
     | 'uzumaki'
     | 'lightning_bolt'
-    | 'shutter_doors';
+    | 'shutter_doors'
+    | 'dismantle';
   color: string;
   cooldown: number;
   maxCooldown: number;
@@ -232,10 +305,11 @@ export interface FighterEntity {
   domainAmpTimer: number;
   domainAmpCooldown: number;
   infinityFlashTimer: number;
+  infinityDisabledTimer: number;
   redCooldown: number;
   comboCount: number;
   comboTimer: number;
-  comboBuffer: 'light' | 'heavy' | 'special' | 'domain' | 'dash' | 'counter' | 'amp' | 'steal' | 'red' | 'summon' | 'world_cut' | null;
+  comboBuffer: 'light' | 'heavy' | 'special' | 'domain' | 'dash' | 'counter' | 'amp' | 'steal' | 'red' | 'summon' | 'summon_agito' | 'summon_rika' | 'world_cut' | 'unlimited_purple' | 'shadow_step' | 'rabbit_escape' | 'telekinesis' | null;
   comboBufferTimer: number;
   coyoteTimer: number;
   squashX: number;
@@ -248,8 +322,23 @@ export interface FighterEntity {
   shadowIndex: number;
   mahoraga: MahoragaState | null;
   mahoragaDestroyed: boolean;
+  agito: AgitoState | null;
+  agitoDestroyed: boolean;
+  rika: RikaState | null;
+  rikaDestroyed: boolean;
+  potentialStacks: number;
+  blackFlashCount: number;
+  zoneTimer: number;
+  rctSurgeTimer: number;
   stolen: StolenTechniqueState | null;
   worldCutUsed: boolean;
+  unlimitedPurpleUsed: boolean;
+  shadowHideTimer: number;
+  shadowCooldown: number;
+  rabbitCooldown: number;
+  rabbitDistractTimer: number;
+  telekinesisCooldown: number;
+  dismantleCooldown: number;
   afterimages: Array<{ x: number; y: number; facing: 1 | -1; alpha: number; color: string }>;
 }
 
@@ -404,4 +493,29 @@ export interface FugaApocalypseState {
   detonated: boolean;
   firePillars: Array<{ x: number; height: number; width: number; phase: number; speed: number }>;
   debris: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string }>;
+}
+
+export interface RabbitEntity {
+  owner: 'p1' | 'p2';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  hopPhase: number;
+  facing: 1 | -1;
+  tint: 'white' | 'ink' | 'crimson';
+  hitCooldown: number;
+}
+
+export interface TelekinesisState {
+  owner: 'p1' | 'p2';
+  targetSide: 'p1' | 'p2';
+  timer: number;
+  duration: number;
+  slamDir: 1 | -1;
+  holdHeight: number;
+  slammed: boolean;
 }
